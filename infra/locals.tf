@@ -24,9 +24,12 @@ locals {
     "OPENAI_API_KEY",
   ]
 
-  # MCPは参照系ツールだけを提供するため、外部APIのシークレットは渡さない。
+  # MCPは参照系ツールだけを提供する。get_price_historyが株価を外部APIから取得するため、
+  # その取得元（日本株はJ-Quants、米国株はTiingo）のキーだけを渡す。
   mcp_secrets = [
     "DB_PASSWORD",
+    "JQUANTS_API_KEY",
+    "TIINGO_API_KEY",
   ]
 
   jobs_secrets = [

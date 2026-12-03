@@ -16,7 +16,7 @@ resource "google_secret_manager_secret_iam_member" "api_runtime" {
   member    = "serviceAccount:${google_service_account.api_runtime.email}"
 }
 
-# MCPランタイムには参照ツールに必要なDB接続シークレットだけを許可する。
+# MCPランタイムには参照ツールに必要なシークレット（DB接続と株価取得元のキー）だけを許可する。
 resource "google_secret_manager_secret_iam_member" "mcp_runtime" {
   for_each = toset(local.mcp_secrets)
 

@@ -8,7 +8,6 @@ dependencies = [
     "fastapi>=0.168.0",
     "sqlalchemy[asyncio]>=2.1.10",
     "uvicorn>=0.56.0",
-    "python-jose[cryptography]>=3.5.0",
     "pydantic>=2.14.4",
     "python-multipart>=0.0.34",
     "alembic>=1.20.1",
@@ -25,6 +24,7 @@ dependencies = [
     "setuptools>=84.2.1",
     "openai>=3.68.0",
     "mcp>=2.3.0",
+    "pyjwt[crypto]>=2.15.0",
 ]
 
 [tool.uv]

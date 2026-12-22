@@ -11,10 +11,9 @@ services/user_service.py、FastAPI への接続は auth.py が行う。
 """
 
 from dataclasses import dataclass
-from typing import Any
 
 import httpx
-from jose import JWTError, jwt
+import jwt
 
 from .database import settings
 from .utils.cache import timed_cache
@@ -43,19 +42,32 @@ class AccessIdentity:
 
 
 @timed_cache(seconds=JWKS_CACHE_SECONDS)
-async def fetch_jwks(team_domain: str) -> dict[str, Any]:
-    """Access チームの公開鍵（JWK Set）を取得する"""
+async def fetch_jwks(team_domain: str) -> jwt.PyJWKSet:
+    """Access チームの公開鍵（JWK Set）を取得する。使える鍵が無い応答は例外になりキャッシュされない"""
     async with httpx.AsyncClient(timeout=JWKS_TIMEOUT_SECONDS) as client:
         response = await client.get(f"https://{team_domain}/cdn-cgi/access/certs")
         response.raise_for_status()
-        return response.json()
+        jwks = response.json()
+
+    if not isinstance(jwks, dict):
+        raise AccessTokenError("JWKSの応答がJSONオブジェクトではありません")
+    return jwt.PyJWKSet.from_dict(jwks)
+
+
+def _select_signing_key(token: str, jwks: jwt.PyJWKSet) -> jwt.PyJWK:
+    """トークンの kid と一致する公開鍵を選ぶ。一致しなければ他の鍵は試さず拒否する"""
+    kid = jwt.get_unverified_header(token).get("kid")
+    for key in jwks.keys:
+        if kid and key.key_id == kid:
+            return key
+    raise AccessTokenError("Access JWTのkidに一致する公開鍵がありません")
 
 
 async def verify_access_token(token: str) -> AccessIdentity:
     """
     Access JWT を検証して外部IDを返す
     - token: Cf-Access-Jwt-Assertion ヘッダーの値
-    - 署名・issuer・audience・有効期限のいずれかが不正なら AccessTokenError
+    - 署名・issuer・audience・有効期限のいずれかが不正、または欠けていれば AccessTokenError
     """
     if not settings.CF_ACCESS_TEAM_DOMAIN or not settings.CF_ACCESS_AUD:
         raise AccessTokenError("Cloudflare Accessの検証設定が未構成です")
@@ -66,12 +78,14 @@ async def verify_access_token(token: str) -> AccessIdentity:
         jwks = await fetch_jwks(settings.CF_ACCESS_TEAM_DOMAIN)
         claims = jwt.decode(
             token,
-            jwks,
+            _select_signing_key(token, jwks),
             algorithms=["RS256"],
             audience=settings.CF_ACCESS_AUD,
             issuer=issuer,
+            options={"require": ["exp", "aud", "iss"]},
         )
-    except (JWTError, httpx.HTTPError) as e:
+    except (jwt.PyJWTError, httpx.HTTPError, ValueError) as e:
+        # ValueError は JWKS の応答が JSON でない場合
         raise AccessTokenError(str(e)) from e
 
     email = claims.get("email")

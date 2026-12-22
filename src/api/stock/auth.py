@@ -41,7 +41,8 @@ async def get_access_identity(request: Request) -> AccessIdentity:
     try:
         return await authenticate_access_request(token)
     except AccessTokenError as e:
-        logger.warning("Access JWTの検証に失敗しました action=verify reason={}", str(e))
+        # トークン由来の文字列を含みうるため、!r で改行をエスケープして偽のログ行を防ぐ
+        logger.warning("Access JWTの検証に失敗しました action=verify reason={!r}", str(e))
         raise _unauthenticated() from e
 
 

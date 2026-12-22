@@ -47,7 +47,11 @@ async def fetch_jwks(team_domain: str) -> jwt.PyJWKSet:
     async with httpx.AsyncClient(timeout=JWKS_TIMEOUT_SECONDS) as client:
         response = await client.get(f"https://{team_domain}/cdn-cgi/access/certs")
         response.raise_for_status()
-        return jwt.PyJWKSet.from_dict(response.json())
+        jwks = response.json()
+
+    if not isinstance(jwks, dict):
+        raise AccessTokenError("JWKSの応答がJSONオブジェクトではありません")
+    return jwt.PyJWKSet.from_dict(jwks)
 
 
 def _select_signing_key(token: str, jwks: jwt.PyJWKSet) -> jwt.PyJWK:

@@ -115,6 +115,7 @@ async def test_verify_rejects_kid_mismatch(signing_keys, kid: str | None):
         pytest.param({"iss": "https://attacker.cloudflareaccess.com"}, id="other-iss"),
         pytest.param({"exp": 1}, id="expired"),
         pytest.param({"nbf": 9999999999}, id="not-yet-valid"),
+        pytest.param({"iat": 9999999999}, id="issued-in-future"),
         pytest.param({"exp": [1]}, id="malformed-exp"),
         pytest.param({"exp": None}, id="missing-exp"),
         pytest.param({"aud": None}, id="missing-aud"),
@@ -168,6 +169,7 @@ async def test_verify_rejects_malformed_token(signing_keys, token: str):
     [
         pytest.param(httpx.Response(503), id="http-error"),
         pytest.param(httpx.Response(200, text="<html></html>"), id="not-json"),
+        pytest.param(httpx.Response(200, json=[]), id="not-object"),
         pytest.param(httpx.Response(200, json={"keys": []}), id="no-keys"),
     ],
 )

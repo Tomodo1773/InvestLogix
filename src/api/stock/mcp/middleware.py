@@ -48,7 +48,8 @@ class AccessUserContextMiddleware:
         try:
             identity = await self.identity_provider(token)
         except AccessTokenError as error:
-            logger.warning("MCP Access JWTの検証に失敗しました action=verify reason={}", str(error))
+            # トークン由来の文字列を含みうるため、!r で改行をエスケープして偽のログ行を防ぐ
+            logger.warning("MCP Access JWTの検証に失敗しました action=verify reason={!r}", str(error))
             await self._error_response(401, "認証が必要です", scope, receive, send)
             return
 

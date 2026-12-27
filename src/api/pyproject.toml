@@ -5,11 +5,11 @@ description = "Investment Management API"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "fastapi>=0.168.0",
+    "fastapi>=0.168.3",
     "sqlalchemy[asyncio]>=2.1.10",
-    "uvicorn>=0.56.0",
+    "uvicorn>=0.58.0",
     "pydantic>=2.14.4",
-    "python-multipart>=0.0.34",
+    "python-multipart>=0.0.37",
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "pytz>=2026.6",
@@ -22,9 +22,9 @@ dependencies = [
     "psycopg[binary]>=3.3.10",
     "loguru>=0.8.0",
     "setuptools>=84.2.1",
-    "openai>=3.68.0",
-    "mcp>=2.3.0",
-    "pyjwt[crypto]>=2.15.0",
+    "openai>=3.74.1",
+    "mcp>=2.4.0",
+    "pyjwt[crypto]>=2.15.1",
 ]
 
 [tool.uv]
@@ -42,7 +42,7 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "pytest-mock>=3.17.0",
     "pytest-xdist>=3.9.0",
-    "ruff>=0.17.7",
+    "ruff>=0.17.8",
     "testcontainers[postgres]>=4.15.0",
 ]
 

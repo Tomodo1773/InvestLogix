@@ -207,20 +207,19 @@ async def calculate_holding_pl(
     holding.realized_pl = replay.total.realized_pl
     holding.total_dividend = await calculate_total_dividend_after_tax(db, holding.user_id, holding.symbol)
 
+    price_fetch_failed = False
     if holding.quantity > 0:
         current_price, current_price_usd = await get_current_price(
             stock, db, fallback_to_external=fallback_to_external
         )
-        price_fetch_failed = current_price <= 0
-    else:
-        current_price = 0.0
-        current_price_usd = None
-        price_fetch_failed = False
-
-    if current_price > 0:
-        holding.current_price = current_price
-        holding.current_price_usd = current_price_usd
-    elif current_price == 0 and holding.current_price is None:
+        if current_price > 0:
+            holding.current_price = current_price
+            holding.current_price_usd = current_price_usd
+        else:
+            price_fetch_failed = True
+            if holding.current_price is None:
+                holding.current_price = 0.0
+    elif holding.current_price is None:
         holding.current_price = 0.0
 
     if price_fetch_failed:
@@ -255,6 +254,46 @@ async def calculate_holding_pl(
     return HoldingUpdateResult(updated=True, price_fetch_failed=price_fetch_failed)
 
 
+async def _apply_stock_splits(
+    db: AsyncSession,
+    user_id: int,
+    symbol: str,
+    transactions: list[models.Transaction],
+) -> None:
+    """指定銘柄の株式分割履歴を取得し、取得済み取引リストの調整値を再計算する。"""
+    splits_result = await db.execute(
+        select(models.StockSplit)
+        .where(
+            models.StockSplit.symbol == symbol,
+            models.StockSplit.user_id == user_id,
+        )
+        .order_by(models.StockSplit.split_date.asc())
+    )
+    splits = list(splits_result.scalars().all())
+
+    for transaction in transactions:
+        cumulative_ratio = 1.0
+        for split in splits:
+            if transaction.transaction_date < split.split_date:
+                cumulative_ratio *= split.split_ratio
+
+        if cumulative_ratio != 1.0:
+            transaction.adjusted_quantity = transaction.quantity * cumulative_ratio
+            transaction.adjusted_price = transaction.price / cumulative_ratio
+        else:
+            transaction.adjusted_quantity = None
+            transaction.adjusted_price = None
+
+    await db.flush()
+    logger.info(
+        "Transactionを更新しました action=bulk_update user_id={} symbol={} count={} split_count={}",
+        user_id,
+        symbol,
+        len(transactions),
+        len(splits),
+    )
+
+
 async def rebuild_position(
     db: AsyncSession,
     user_id: int,
@@ -268,11 +307,8 @@ async def rebuild_position(
     """
     await acquire_symbol_lock(db, user_id, symbol)
 
-    from .stock_split_service import StockSplitService
-
-    await StockSplitService(db).recalculate_adjusted_values(symbol, user_id)
-
     transactions = await _fetch_symbol_transactions(db, user_id, symbol)
+    await _apply_stock_splits(db, user_id, symbol, transactions)
 
     holding_query = (
         select(Holding)

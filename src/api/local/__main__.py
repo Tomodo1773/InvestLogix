@@ -6,9 +6,7 @@
 """
 
 import argparse
-import contextlib
 import json
-import os
 import shutil
 import signal
 import socket
@@ -16,7 +14,6 @@ import subprocess
 import sys
 import time
 from datetime import timedelta
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -81,15 +78,9 @@ def _create_database(postgres: PostgresContainer) -> dict[str, str]:
     return env
 
 
-def _start(command: list[str], env: dict[str, str], cwd: Path) -> subprocess.Popen:
-    # pnpmやwranglerは子プロセスを作る。まとめて止められるよう、別のプロセスグループにする
-    return subprocess.Popen(command, env=env, cwd=cwd, start_new_session=True)
-
-
 def _stop(servers: list[subprocess.Popen]) -> None:
     for server in servers:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(server.pid, signal.SIGTERM)
+        server.terminate()
     for server in servers:
         server.wait(timeout=10)
 
@@ -103,19 +94,21 @@ def _exit_once(*_: object) -> None:
 
 def _start_api(env: dict[str, str]) -> list[subprocess.Popen]:
     return [
-        _start(child_command("serve", app, str(port)), env, WORK_DIR)
+        subprocess.Popen(child_command("serve", app, str(port)), env=env, cwd=WORK_DIR)
         for app, port in (("stock.app:app", API_PORT), ("stock.mcp.app:app", MCP_PORT))
     ]
 
 
 def _start_web(env: dict[str, str], *, built: bool) -> subprocess.Popen:
+    # pnpm（CIではSocket Firewall）を挟むと、終了の合図がサーバーへ届かないことがあるため、直接起動する
+    bin_dir = WEB_ROOT / "node_modules" / ".bin"
     if built:
         # .dev.vars があっても、--var で渡した宛先が優先される
-        command = _pnpm("exec", "wrangler", "dev", "--ip=127.0.0.1", f"--port={WEB_PORT}")
+        command = [str(bin_dir / "wrangler"), "dev", "--ip=127.0.0.1", f"--port={WEB_PORT}"]
         command += ["--var", f"API_ORIGIN:{API_URL}", "--var", f"MCP_ORIGIN:{MCP_URL}"]
     else:
-        command = _pnpm("exec", "vite", "--host=127.0.0.1", f"--port={WEB_PORT}", "--strictPort")
-    return _start(command, env | {"API_PROXY_TARGET": API_URL}, WEB_ROOT)
+        command = [str(bin_dir / "vite"), "--host=127.0.0.1", f"--port={WEB_PORT}", "--strictPort"]
+    return subprocess.Popen(command, env=env | {"API_PROXY_TARGET": API_URL}, cwd=WEB_ROOT)
 
 
 def _wait_until_ready(servers: list[subprocess.Popen], ports: tuple[int, ...]) -> None:

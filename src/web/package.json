@@ -13,6 +13,7 @@
     "typecheck": "wrangler types && tsc --noEmit && tsc --noEmit -p worker/tsconfig.json",
     "knip": "knip",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "ci": "biome ci .",
     "preview": "vite preview",
     "cf-typegen": "wrangler types",
@@ -39,6 +40,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.8",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",

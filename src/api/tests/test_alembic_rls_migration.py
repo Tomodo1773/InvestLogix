@@ -1,7 +1,7 @@
 """AlembicマイグレーションとFORCE RLS（非特権ロール）での実DB動作検証テスト。
 
-通常のAPIテストは Base.metadata.create_all() ＋ スーパーユーザーで動くため、
-Alembic の NO FORCE RLS バックフィルや、管理者セッションからの新規ユーザー作成時の
+通常のAPIテストは空のDBへのマイグレーション ＋ RLSを迂回する管理ロールで動くため、
+既存データが入った状態での移行、Alembic の NO FORCE RLS バックフィルや、管理者セッションからの新規ユーザー作成時の
 デフォルト口座INSERTが FORCE RLS 下で実際に通ることをここで検証する。
 """
 
@@ -175,3 +175,23 @@ async def test_alembic_migration_and_force_rls_with_non_superuser(
             await engine.dispose()
     finally:
         await asyncio.to_thread(_cleanup)
+
+
+def test_every_user_table_forces_rls(db_url: str):
+    """user_id を持つテーブルを足したとき、RLSの設定漏れに気づけること
+
+    users は認証前に読むため対象外。
+    """
+    with psycopg.connect(make_url(db_url).set(drivername="postgresql").render_as_string(False)) as conn:
+        rows = conn.execute(
+            """
+            SELECT c.relname,
+                   c.relrowsecurity AND c.relforcerowsecurity
+                   AND EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid)
+            FROM pg_class c
+            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'user_id' AND NOT a.attisdropped
+            WHERE c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace AND c.relname <> 'users'
+            """
+        ).fetchall()
+    assert len(rows) >= 6
+    assert [name for name, protected in rows if not protected] == []

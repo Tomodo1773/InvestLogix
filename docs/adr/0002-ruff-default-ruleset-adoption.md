@@ -95,4 +95,4 @@ Astral 側が「実績があり異論の少ないものを標準にする」と�
 - `BLE001` / `TRY002` の除外は恒久的な是認ではない。特に `TRY002` はカスタム例外の設計が済んだ時点で再有効化を検討する。
 - `extend-immutable-calls` のリストは FastAPI の API 面に依存する。新しい依存性注入ヘルパーを使い始めたら追記が必要。
 - `price_history_repo.py` の `# noqa` は別 PR での修正が済むまでの一時的なもので、放置すると DTZ を有効化した意味が薄れる。
-- ruff のバージョンは `src/api/uv.lock` を唯一の情報源とし、`.pre-commit-config.yaml` の `rev` も合わせて更新する運用を継続する（`.github/workflows/api-ci.yml` のコメント参照）。
+- ruff のバージョンは `src/api/uv.lock` を唯一の情報源とし、`.pre-commit-config.yaml` の `rev` も合わせて更新する運用を継続する（`.github/workflows/ci.yml` のコメント参照）。

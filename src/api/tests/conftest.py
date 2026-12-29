@@ -1,22 +1,25 @@
-import asyncio
 import uuid
 from collections.abc import AsyncGenerator, Generator
+from contextlib import asynccontextmanager
 from datetime import date, timedelta
+from pathlib import Path
 
 import psycopg
 import pytest
 import pytest_asyncio
+from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 from testcontainers.community.postgres import PostgresContainer
 
+from alembic import command
+from local.environment import APP_ROLE, as_app_role, create_app_role
 from stock.app import app
 from stock.auth import get_access_identity
 from stock.cloudflare_access import AccessIdentity
 from stock.database import get_db, settings
-from stock.models import Base
 from stock.schemas import UserBase
 from stock.services.user_service import UserService
 
@@ -53,57 +56,70 @@ def base_connection_url() -> Generator[str]:
         container.stop()
 
 
-@pytest_asyncio.fixture(scope="session", autouse=True, loop_scope="session")
-async def bootstrap_schema(base_connection_url: str) -> AsyncGenerator[str]:
-    template_db_name = "template_investlogix"
+TEMPLATE_DB = "template_investlogix"
+
+
+def _migrate(database_url: URL) -> None:
+    """本番と同じマイグレーションでDBを作り、モデル定義とのずれが無いことも確かめる。"""
+    api_root = Path(__file__).resolve().parents[1]
+    config = Config(str(api_root / "alembic.ini"))
+    config.set_main_option("script_location", str(api_root / "alembic"))
+    with pytest.MonkeyPatch.context() as patch:
+        # alembic/env.py は settings.DB_* から接続先を組み立てる
+        patch.setattr(settings, "DB_USER", database_url.username)
+        patch.setattr(settings, "DB_PASSWORD", database_url.password)
+        patch.setattr(settings, "DB_HOST", database_url.host)
+        patch.setattr(settings, "DB_PORT", str(database_url.port))
+        patch.setattr(settings, "DB_NAME", database_url.database)
+        command.upgrade(config, "head")
+        command.check(config)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def template_database(base_connection_url: str) -> str:
+    """各テストのDBの複製元。所有者は本番の想定と同じ、RLSを迂回できないロールにする。"""
     admin_url = _admin_connection_url(base_connection_url)
-
-    def _prepare_template_database() -> None:
-        with psycopg.connect(admin_url, autocommit=True) as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (template_db_name,))
-                exists = cur.fetchone()
-            if not exists:
-                conn.execute(f'CREATE DATABASE "{template_db_name}"')
-
-    await asyncio.to_thread(_prepare_template_database)
-
-    template_async_url = _async_db_url(base_connection_url, template_db_name)
-    # poolclass=NullPoolでコネクションプールを無効化し、engine.dispose()で確実に接続を閉じる
-    from sqlalchemy.pool import NullPool
-
-    engine = create_async_engine(template_async_url, echo=True, poolclass=NullPool)
-    try:
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.drop_all)
-            await conn.run_sync(Base.metadata.create_all)
-        # テンプレート作成後、即座にengineを破棄して接続を確実に閉じる
-        await engine.dispose()
-        yield template_db_name
-    finally:
-
-        def _drop_template_database() -> None:
-            with psycopg.connect(admin_url, autocommit=True) as conn:
-                conn.execute(f'DROP DATABASE IF EXISTS "{template_db_name}" WITH (FORCE)')
-
-        await asyncio.to_thread(_drop_template_database)
+    create_app_role(admin_url)
+    with psycopg.connect(admin_url, autocommit=True) as conn:
+        conn.execute(f'CREATE DATABASE "{TEMPLATE_DB}" OWNER {APP_ROLE}')
+    _migrate(as_app_role(base_connection_url, TEMPLATE_DB))
+    return TEMPLATE_DB
 
 
 @pytest.fixture(scope="function")
-def db_url(base_connection_url: str, bootstrap_schema: str) -> Generator[str]:
-    template_db_name = bootstrap_schema
+def db_url(base_connection_url: str, template_database: str) -> Generator[str]:
+    """テストごとのDB。
+
+    管理ロールで接続するためRLSは効かない。RLSを効かせると、アプリ側の user_id の絞り込み漏れが
+    隠れて見えなくなる。RLSを効かせた確認には rls_engine を使う。
+    """
     admin_url = _admin_connection_url(base_connection_url)
     db_name = f"t_{uuid.uuid4().hex[:8]}"
 
     with psycopg.connect(admin_url, autocommit=True) as conn:
-        conn.execute(f'CREATE DATABASE "{db_name}" TEMPLATE "{template_db_name}"')
+        conn.execute(f'CREATE DATABASE "{db_name}" TEMPLATE "{template_database}" OWNER {APP_ROLE}')
 
-    database_url = _async_db_url(base_connection_url, db_name)
     try:
-        yield database_url
+        yield _async_db_url(base_connection_url, db_name)
     finally:
         with psycopg.connect(admin_url, autocommit=True) as conn:
             conn.execute(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)')
+
+
+@pytest.fixture
+def app_role_url(db_url: str) -> URL:
+    """db_url と同じDBへ、RLSを迂回できないロールでつなぐURL"""
+    return as_app_role(db_url, make_url(db_url).database)
+
+
+@pytest_asyncio.fixture
+async def rls_engine(app_role_url: URL) -> AsyncGenerator[AsyncEngine]:
+    """RLSが効く接続のエンジン"""
+    engine = create_async_engine(app_role_url)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
 
 
 @pytest_asyncio.fixture(autouse=True, scope="function")
@@ -155,7 +171,7 @@ def disable_dev_auth(monkeypatch) -> None:
     monkeypatch.setattr(settings, "DEV_AUTH_EMAIL", "")
 
 
-async def _create_authenticated_user(
+async def create_authenticated_user(
     setup_database, username: str, email: str, is_admin: bool
 ) -> AccessIdentity:
     """テストユーザーをDBに作成し、Cloudflare Accessの認証済み利用者IDを差し替えるヘルパー
@@ -176,7 +192,7 @@ async def _create_authenticated_user(
 @pytest_asyncio.fixture
 async def auth_user(client: AsyncClient, setup_database) -> AccessIdentity:
     """テスト用一般ユーザーを作成し、認証済み状態にするフィクスチャー"""
-    return await _create_authenticated_user(
+    return await create_authenticated_user(
         setup_database, username="testuser", email="test@example.com", is_admin=False
     )
 
@@ -184,29 +200,17 @@ async def auth_user(client: AsyncClient, setup_database) -> AccessIdentity:
 @pytest_asyncio.fixture
 async def auth_admin_user(client: AsyncClient, setup_database) -> AccessIdentity:
     """テスト用管理者ユーザーを作成し、認証済み状態にするフィクスチャー"""
-    return await _create_authenticated_user(
+    return await create_authenticated_user(
         setup_database, username="adminuser", email="admin@example.com", is_admin=True
     )
 
 
-@pytest_asyncio.fixture
-async def client(setup_database) -> AsyncGenerator[AsyncClient]:
-    """非同期HTTPクライアントのフィクスチャー
-
-    テスト用のデータベース接続をオーバーライドした非同期HTTPクライアントを提供します。
-
-    Args:
-        setup_database: データベースセットアップのフィクスチャー
-
-    Yields:
-        AsyncClient: 非同期HTTPクライアントインスタンス
-    """
+@asynccontextmanager
+async def api_client(engine: AsyncEngine) -> AsyncGenerator[AsyncClient]:
+    """指定したエンジンのDBにつながるAPIクライアント"""
 
     async def override_get_db():
-        # setup_databaseから新しいセッションファクトリを作成
-        TestingSessionLocalFunction = sessionmaker(
-            setup_database, class_=AsyncSession, expire_on_commit=False
-        )
+        TestingSessionLocalFunction = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
         async with TestingSessionLocalFunction() as session:
             try:
                 yield session
@@ -223,6 +227,13 @@ async def client(setup_database) -> AsyncGenerator[AsyncClient]:
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
     app.dependency_overrides.clear()
+
+
+@pytest_asyncio.fixture
+async def client(setup_database) -> AsyncGenerator[AsyncClient]:
+    """非同期HTTPクライアントのフィクスチャー（テスト用のDBに接続する）"""
+    async with api_client(setup_database) as ac:
+        yield ac
 
 
 # モックレスポンスの定義

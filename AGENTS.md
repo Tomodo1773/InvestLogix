@@ -34,6 +34,32 @@
 - 1人開発のため、過度な品質は追求しない
 - 外部リソース中心でモック中心になるテストは見送る
 
+### 変更に合わせた検証
+
+- 機能追加では、新しい振る舞いを検証するテストを追加・更新する。既存のテストで十分なら、どのテストで確認できるかをPRに書く
+- 不具合修正では、まず修正前に失敗する再現テストを書き、修正後に通ることを確認する
+- 利用者のデータを返すGETを足したら `tests/api/test_user_isolation.py` の一覧に加える
+- ジョブの追加・変更は `tests/integration/`、画面・Worker・APIのつなぎ目の変更は `src/web/e2e/` を検討する。既存のテストで確認できるなら増やさない
+- 外部APIを足すときは `src/api/local/fakes.py` に代替応答を足す。未登録の通信は検査が失敗する
+- 既存データを書き換えるマイグレーションは、直前の版にデータを入れてから適用するテストを書く（例: `tests/test_alembic_rls_migration.py`）
+- 本番のコードにテスト用の分岐を作らない
+
+### 手元で動かして確かめる
+
+画面、API、ジョブの振る舞いを変えたら、テストだけで済ませず、起動して自分で操作し、結果を見て直す。鍵は不要（Dockerは必要）。`src/api` で実行する。
+
+```bash
+uv run python -m local dev                    # 検証用データ入りで起動。画面 http://127.0.0.1:5180、API :8010、MCP :8011
+uv run python -m local dev --built            # ビルドした画面を本番と同じWorker経由で配信する
+uv run python -m local job recalc_holdings    # 起動中の環境でジョブを実行（update_and_notify も可）
+uv run python -m local verify                 # PR前の一括検証（リント・型・全テスト・ブラウザ）
+```
+
+- Slackへの投稿など外部へ送るはずだった内容は `src/api/.local/outbox.jsonl` に残る。`blocked: true` は代替応答が無い通信
+- 画面とWorkerの変更は即座に反映される（`--built` は再起動が必要）。APIの変更は再起動で反映され、データも初期状態に戻る
+- 初回のブラウザテストの前に `src/web` で `sfw pnpm exec playwright install chromium --only-shell` を実行する。同梱のChromiumを使う環境では `CHROMIUM_PATH` で場所を渡す
+- 確認できない範囲は `docs/adr/0005-offline-verification.md` を参照
+
 ## プロジェクト概要
 
 InvestLogixは、日本株と米国株のポートフォリオを管理するためのWebアプリケーションです。取引記録、保有株管理、配当管理、ポートフォリオ分析、Slack通知などの機能を提供します。
@@ -72,15 +98,13 @@ InvestLogix/
 
 | ワークフロー | 説明 |
 |-------------|------|
-| `api-ci.yml` | バックエンドのリント・フォーマットチェック（Ruff） |
-| `api-test.yml` | バックエンドのテスト |
+| `ci.yml` | 全検査（API・Web・ブラウザ）。`build` が結果を集約する |
 | `api-cd.yml` | バックエンドのCloud Runへのデプロイ（main push時） |
-| `web-ci.yml` | フロントエンドのビルド・チェック |
 | `web-cd.yml` | フロントエンドのCloudflare Workersへのデプロイ（main push時） |
 | `codeql.yml` | CodeQLによるコード解析 |
 | `agent-docs-sync.yml` | 指示ファイルとスキルの同期チェック |
 
-Ruffのバージョンは `src/api/uv.lock` を唯一の情報源とします。CI（`api-ci.yml`）・pre-commit・ローカルの `uv run ruff` がすべて同じバージョンで動くよう、`.pre-commit-config.yaml` の `rev` も uv.lock のRuffに合わせて更新してください。
+Ruffのバージョンは `src/api/uv.lock` を唯一の情報源とします。CI（`ci.yml`）・pre-commit・ローカルの `uv run ruff` がすべて同じバージョンで動くよう、`.pre-commit-config.yaml` の `rev` も uv.lock のRuffに合わせて更新してください。
 
 ## フロントエンド (src/web)
 

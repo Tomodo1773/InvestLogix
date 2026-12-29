@@ -83,3 +83,6 @@ infra/*.tfstate.*
 infra/backend.hcl
 # import は完了済みだが、再 import する可能性に備えて手元には残し、push はしない
 infra/imports.tf
+
+# 検証環境（python -m local）の作業領域
+src/api/.local/

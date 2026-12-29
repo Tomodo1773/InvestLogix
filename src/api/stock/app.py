@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from .auth import get_access_identity
 from .routes import (
+    accounts,
     dividends,
     holdings,
     portfolio,
@@ -17,7 +18,12 @@ from .routes import (
     transactions,
     users,
 )
-from .services.errors import DuplicateStockSplitError, StockNotFoundError
+from .services.errors import (
+    AccountNotFoundError,
+    DuplicateStockSplitError,
+    InsufficientHoldingQuantityError,
+    StockNotFoundError,
+)
 
 # FastAPIアプリケーションの作成
 #
@@ -53,7 +59,26 @@ async def handle_duplicate_stock_split(request: Request, exc: DuplicateStockSpli
     )
 
 
+@app.exception_handler(AccountNotFoundError)
+async def handle_account_not_found(request: Request, exc: AccountNotFoundError) -> JSONResponse:
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={"detail": "指定された口座が見つかりません"},
+    )
+
+
+@app.exception_handler(InsufficientHoldingQuantityError)
+async def handle_insufficient_holding_quantity(
+    request: Request, exc: InsufficientHoldingQuantityError
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        content={"detail": "売却数量が保有数量を超えています"},
+    )
+
+
 # 各機能のエンドポイント
+app.include_router(accounts.router, prefix="/api/v1/accounts", tags=["accounts"])
 app.include_router(holdings.router, prefix="/api/v1/holdings", tags=["holdings"])
 app.include_router(stocks.router, prefix="/api/v1/stocks", tags=["stocks"])
 app.include_router(price_history.router, prefix="/api/v1/symbols", tags=["symbols"])

@@ -8,10 +8,16 @@ import { Label } from "@/components/ui/label"
 interface CsvUploadFormProps {
   onFileSelect: (file: File) => void
   isLoading: boolean
+  disabled?: boolean
   inputId?: string
 }
 
-export function CsvUploadForm({ onFileSelect, isLoading, inputId = "csv-file" }: CsvUploadFormProps) {
+export function CsvUploadForm({
+  onFileSelect,
+  isLoading,
+  disabled = false,
+  inputId = "csv-file",
+}: CsvUploadFormProps) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -28,6 +34,8 @@ export function CsvUploadForm({ onFileSelect, isLoading, inputId = "csv-file" }:
     }
   }
 
+  const isDisabled = isLoading || disabled
+
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <div className="space-y-2">
@@ -37,7 +45,7 @@ export function CsvUploadForm({ onFileSelect, isLoading, inputId = "csv-file" }:
           type="file"
           accept=".csv"
           onChange={handleFileChange}
-          disabled={isLoading}
+          disabled={isDisabled}
           className="cursor-pointer"
         />
         <p className="text-sm text-muted-foreground">
@@ -45,7 +53,7 @@ export function CsvUploadForm({ onFileSelect, isLoading, inputId = "csv-file" }:
         </p>
       </div>
 
-      <Button type="submit" disabled={!selectedFile || isLoading} className="w-full">
+      <Button type="submit" disabled={!selectedFile || isDisabled} className="w-full">
         {isLoading ? (
           <>
             <Upload className="mr-2 h-4 w-4 animate-spin" />

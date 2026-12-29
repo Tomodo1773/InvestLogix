@@ -17,26 +17,28 @@ import {
 } from "@/lib/api/client"
 import { SWR_KEYS } from "@/lib/api/keys"
 import { formatCurrency, formatCurrencyWithDecimals } from "@/lib/format"
+import { useAccountStore } from "@/lib/stores/account-store"
 
 export default function HoldingDetail() {
   const { symbol } = useParams<{ symbol: string }>()
+  const selectedAccountId = useAccountStore((state) => state.selectedAccountId)
 
   const {
     data: holdings,
     isLoading: isLoadingHolding,
     mutate: mutateHolding,
-  } = useSWR(symbol ? SWR_KEYS.holdingBySymbol(symbol) : null, () =>
-    symbol ? getHoldingBySymbol(symbol) : null
+  } = useSWR(symbol ? SWR_KEYS.holdingBySymbol(symbol, selectedAccountId) : null, () =>
+    symbol ? getHoldingBySymbol(symbol, selectedAccountId) : null
   )
 
   const { data: transactions, isLoading: isLoadingTransactions } = useSWR(
-    symbol ? SWR_KEYS.transactionsBySymbol(symbol) : null,
-    () => (symbol ? getTransactionsBySymbol(symbol) : null)
+    symbol ? SWR_KEYS.transactionsBySymbol(symbol, selectedAccountId) : null,
+    () => (symbol ? getTransactionsBySymbol(symbol, selectedAccountId) : null)
   )
 
   const { data: dividends, isLoading: isLoadingDividends } = useSWR(
-    symbol ? SWR_KEYS.dividendsBySymbol(symbol) : null,
-    () => (symbol ? getDividendsBySymbol(symbol) : null)
+    symbol ? SWR_KEYS.dividendsBySymbol(symbol, selectedAccountId) : null,
+    () => (symbol ? getDividendsBySymbol(symbol, selectedAccountId) : null)
   )
 
   const { data: stockSplits, isLoading: isLoadingStockSplits } = useSWR(

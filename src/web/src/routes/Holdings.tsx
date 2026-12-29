@@ -9,10 +9,16 @@ import { Button } from "@/components/ui/button"
 import { getHoldings, getWeeklyPerformance, recalculateAllHoldings } from "@/lib/api/client"
 import { SWR_KEYS } from "@/lib/api/keys"
 import { downloadCsv, holdingsToCsv } from "@/lib/csv"
+import { useAccountStore } from "@/lib/stores/account-store"
 import { buildWeeklyChangeMap } from "@/lib/weekly-performance"
 
 export default function Holdings() {
-  const { data: holdings, isLoading, mutate } = useSWR(SWR_KEYS.holdings, getHoldings)
+  const selectedAccountId = useAccountStore((state) => state.selectedAccountId)
+  const {
+    data: holdings,
+    isLoading,
+    mutate,
+  } = useSWR(SWR_KEYS.holdings(selectedAccountId), () => getHoldings(selectedAccountId))
 
   const { data: weeklyPerformance } = useSWR(SWR_KEYS.weeklyPerformance, getWeeklyPerformance)
 
@@ -29,11 +35,15 @@ export default function Holdings() {
     setIsRecalculating(true)
     setRecalcError(null)
     try {
-      const updated = await recalculateAllHoldings()
-      await mutate(updated, { revalidate: false })
-      globalMutate("portfolio-summary")
-      globalMutate("portfolio-history")
-      globalMutate("/api/v1/portfolio/history")
+      await recalculateAllHoldings()
+      await mutate()
+      globalMutate(
+        (key) =>
+          typeof key === "string" &&
+          (key.startsWith("/api/v1/holdings/") ||
+            key.startsWith("/api/v1/portfolio/summary") ||
+            key === SWR_KEYS.portfolioHistory)
+      )
     } catch (e) {
       setRecalcError(e instanceof Error ? e.message : "再計算に失敗しました")
     } finally {
@@ -84,7 +94,12 @@ export default function Holdings() {
       )}
       <SecurityTypeChart data={holdings} isLoading={isLoading} />
       <HoldingAllocationChart data={holdings} isLoading={isLoading} />
-      <HoldingsTable holdings={holdings} isLoading={isLoading} weeklyChangeMap={weeklyChangeMap} />
+      <HoldingsTable
+        holdings={holdings}
+        isLoading={isLoading}
+        weeklyChangeMap={weeklyChangeMap}
+        showAccountBadges={selectedAccountId === null}
+      />
     </div>
   )
 }

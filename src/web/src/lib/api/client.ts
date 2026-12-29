@@ -1,6 +1,8 @@
 import { mutate } from "swr"
-import { SWR_KEYS } from "./keys"
+import { SWR_KEYS, withAccountQuery } from "./keys"
 import type {
+  Account,
+  AccountNisaSummary,
   Dividend,
   DividendBySymbolItem,
   DividendImportConfirmRequest,
@@ -25,15 +27,9 @@ import type {
   WeeklyPerformanceResponse,
 } from "./types"
 
-// APIは常に同一オリジンの相対パスで叩く。本番はCloudflare Workerが、
-// 開発時はViteのdev proxyが /api/* をバックエンドへ転送する。
-// バックエンドのURLをバンドルに焼き込まないための設計。
-// 認証はCloudflare Accessがリクエストにヘッダーを付ける形で行うため、クライアント側では何も付けない
 async function fetchJson<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(endpoint, options)
 
-  // 401はCloudflare Accessのセッション切れ。キャッシュ済みのユーザーを捨てると
-  // AuthenticatedLayoutがログイン画面に切り替わる。ここで画面遷移まではしない
   if (response.status === 401) {
     mutate(SWR_KEYS.me, undefined, { revalidate: false })
     throw new Error("セッションの有効期限が切れました")
@@ -47,7 +43,6 @@ async function fetchJson<T>(endpoint: string, options: RequestInit = {}): Promis
   return response.json()
 }
 
-/** JSONボディを送る書き込み系リクエスト（Content-Typeとシリアライズを共通化） */
 async function sendJson<T>(endpoint: string, method: "POST" | "PUT", body: unknown): Promise<T> {
   return fetchJson<T>(endpoint, {
     method,
@@ -57,15 +52,23 @@ async function sendJson<T>(endpoint: string, method: "POST" | "PUT", body: unkno
 }
 
 // Auth APIs
-// ログインとログアウトはCloudflare Accessが担当するため、ここにはAPIを持たない
-// （lib/auth.ts の startAccessLogin / accessLogout を使う）
 export async function getCurrentUser(): Promise<User> {
   return fetchJson<User>("/api/v1/users/me")
 }
 
+// Account APIs
+export async function getAccounts(): Promise<Account[]> {
+  return fetchJson<Account[]>("/api/v1/accounts/")
+}
+
+export async function getAccountsNisaSummary(year?: number): Promise<AccountNisaSummary[]> {
+  const query = year != null ? `?year=${year}` : ""
+  return fetchJson<AccountNisaSummary[]>(`/api/v1/accounts/nisa-summary${query}`)
+}
+
 // Portfolio APIs
-export async function getPortfolioSummary(): Promise<PortfolioSummary> {
-  return fetchJson<PortfolioSummary>("/api/v1/portfolio/summary")
+export async function getPortfolioSummary(accountId?: number | null): Promise<PortfolioSummary> {
+  return fetchJson<PortfolioSummary>(withAccountQuery("/api/v1/portfolio/summary", accountId))
 }
 
 export async function getPortfolioHistory(): Promise<PortfolioHistoryItem[]> {
@@ -76,8 +79,8 @@ export async function getWeeklyPerformance(): Promise<WeeklyPerformanceResponse>
   return fetchJson<WeeklyPerformanceResponse>("/api/v1/portfolio/weekly-performance")
 }
 
-export async function getHoldings(): Promise<Holding[]> {
-  return fetchJson<Holding[]>("/api/v1/holdings/")
+export async function getHoldings(accountId?: number | null): Promise<Holding[]> {
+  return fetchJson<Holding[]>(withAccountQuery("/api/v1/holdings/", accountId))
 }
 
 export async function recalculateAllHoldings(): Promise<Holding[]> {
@@ -87,48 +90,69 @@ export async function recalculateAllHoldings(): Promise<Holding[]> {
 }
 
 // Transaction APIs
-export async function getTransactions(): Promise<Transaction[]> {
-  return fetchJson<Transaction[]>("/api/v1/transactions/")
+export async function getTransactions(accountId?: number | null): Promise<Transaction[]> {
+  return fetchJson<Transaction[]>(withAccountQuery("/api/v1/transactions/", accountId))
 }
 
-export async function getTransactionsMonthlySummary(): Promise<MonthlySummaryItem[]> {
-  return fetchJson<MonthlySummaryItem[]>("/api/v1/transactions/monthly-summary")
+export async function getTransactionsMonthlySummary(
+  accountId?: number | null
+): Promise<MonthlySummaryItem[]> {
+  return fetchJson<MonthlySummaryItem[]>(withAccountQuery("/api/v1/transactions/monthly-summary", accountId))
 }
 
 // Dividend APIs
-export async function getDividends(): Promise<Dividend[]> {
-  return fetchJson<Dividend[]>("/api/v1/dividends/")
+export async function getDividends(accountId?: number | null): Promise<Dividend[]> {
+  return fetchJson<Dividend[]>(withAccountQuery("/api/v1/dividends/", accountId))
 }
 
-export async function getDividendsMonthly(): Promise<MonthlyDividendItem[]> {
-  return fetchJson<MonthlyDividendItem[]>("/api/v1/dividends/monthly")
+export async function getDividendsMonthly(accountId?: number | null): Promise<MonthlyDividendItem[]> {
+  return fetchJson<MonthlyDividendItem[]>(withAccountQuery("/api/v1/dividends/monthly", accountId))
 }
 
 export async function getDividendAllocation(params?: {
-  year: number
-  month: number
+  year?: number
+  month?: number
+  accountId?: number | null
 }): Promise<DividendBySymbolItem[]> {
-  const query = params ? `?year=${params.year}&month=${params.month}` : ""
+  const search = new URLSearchParams()
+  if (params?.year != null && params?.month != null) {
+    search.set("year", String(params.year))
+    search.set("month", String(params.month))
+  }
+  if (params?.accountId != null) {
+    search.set("account_id", String(params.accountId))
+  }
+  const query = search.toString() ? `?${search.toString()}` : ""
   return fetchJson<DividendBySymbolItem[]>(`/api/v1/dividends/by-symbol${query}`)
 }
 
 // Symbol-specific APIs
-export async function getHoldingBySymbol(symbol: string): Promise<Holding[]> {
-  return fetchJson<Holding[]>(`/api/v1/holdings/?symbol=${encodeURIComponent(symbol)}`)
+export async function getHoldingBySymbol(symbol: string, accountId?: number | null): Promise<Holding[]> {
+  return fetchJson<Holding[]>(
+    withAccountQuery(`/api/v1/holdings/?symbol=${encodeURIComponent(symbol)}`, accountId)
+  )
 }
 
 export async function updateHoldingNote(symbol: string, note: string | null): Promise<Holding> {
   return sendJson<Holding>(`/api/v1/holdings/${encodeURIComponent(symbol)}/note`, "PUT", { note })
 }
 
-export async function getTransactionsBySymbol(symbol: string): Promise<TransactionWithPL[]> {
+export async function getTransactionsBySymbol(
+  symbol: string,
+  accountId?: number | null
+): Promise<TransactionWithPL[]> {
   return fetchJson<TransactionWithPL[]>(
-    `/api/v1/transactions/?symbol=${encodeURIComponent(symbol)}&include_unrealized_pl=true`
+    withAccountQuery(
+      `/api/v1/transactions/?symbol=${encodeURIComponent(symbol)}&include_unrealized_pl=true`,
+      accountId
+    )
   )
 }
 
-export async function getDividendsBySymbol(symbol: string): Promise<Dividend[]> {
-  return fetchJson<Dividend[]>(`/api/v1/dividends/?symbol=${encodeURIComponent(symbol)}`)
+export async function getDividendsBySymbol(symbol: string, accountId?: number | null): Promise<Dividend[]> {
+  return fetchJson<Dividend[]>(
+    withAccountQuery(`/api/v1/dividends/?symbol=${encodeURIComponent(symbol)}`, accountId)
+  )
 }
 
 // Stock APIs
@@ -163,9 +187,10 @@ export async function createStockSplit(request: StockSplitCreate): Promise<Stock
 }
 
 // CSV Import APIs
-export async function uploadCsvForPreview(file: File): Promise<ImportPreviewResponse> {
+export async function uploadCsvForPreview(file: File, accountId: number): Promise<ImportPreviewResponse> {
   const formData = new FormData()
   formData.append("file", file)
+  formData.append("account_id", String(accountId))
 
   return fetchJson<ImportPreviewResponse>("/api/v1/transactions/import/preview", {
     method: "POST",
@@ -178,9 +203,13 @@ export async function confirmImport(request: ImportConfirmRequest): Promise<Impo
 }
 
 // Dividend CSV Import APIs
-export async function uploadDividendCsvForPreview(file: File): Promise<DividendImportPreviewResponse> {
+export async function uploadDividendCsvForPreview(
+  file: File,
+  accountId: number
+): Promise<DividendImportPreviewResponse> {
   const formData = new FormData()
   formData.append("file", file)
+  formData.append("account_id", String(accountId))
 
   return fetchJson<DividendImportPreviewResponse>("/api/v1/dividends/import/preview", {
     method: "POST",

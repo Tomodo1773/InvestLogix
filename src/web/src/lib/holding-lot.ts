@@ -1,9 +1,9 @@
 import type { Holding } from "@/lib/api/types"
 
 const JAPANESE_STOCK_UNIT = 100
-const JUNIOR_NISA_ACCOUNT_TYPE = "ジュニアNISA"
 
 export interface UnitLotGroup {
+  accountId: number
   label: string
   quantity: number
 }
@@ -13,21 +13,22 @@ export function isJapaneseStock(holding: Holding) {
 }
 
 export function getUnitLotGroups(holding: Holding): UnitLotGroup[] {
-  let juniorNisaQuantity = 0
-  let otherQuantity = 0
+  const totalsByAccount = new Map<number, UnitLotGroup>()
 
-  for (const account of holding.account_holdings) {
-    if (account.account_type === JUNIOR_NISA_ACCOUNT_TYPE) {
-      juniorNisaQuantity += account.quantity
+  for (const item of holding.account_holdings) {
+    const existing = totalsByAccount.get(item.account_id)
+    if (existing) {
+      existing.quantity += item.quantity
     } else {
-      otherQuantity += account.quantity
+      totalsByAccount.set(item.account_id, {
+        accountId: item.account_id,
+        label: item.account_name,
+        quantity: item.quantity,
+      })
     }
   }
 
-  return [
-    { label: JUNIOR_NISA_ACCOUNT_TYPE, quantity: juniorNisaQuantity },
-    { label: "その他", quantity: otherQuantity },
-  ].filter((group) => group.quantity > 0)
+  return Array.from(totalsByAccount.values()).filter((group) => group.quantity > 0)
 }
 
 export function hasUnitLot(holding: Holding) {

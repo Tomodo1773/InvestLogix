@@ -167,6 +167,7 @@ FastAPIベースのREST APIです。PostgreSQLをデータベースとして使�
 
 - パッケージを追加するときはadd-python-packageスキルを利用すること
 - 設定値は `stock/database.py` の `Settings` に集約する
+- 複数口座（名義）は `accounts` テーブル（`nisa_type`: `adult` / `minor`）で管理し、`transactions` / `dividend` / `portfolio_history` から複合FK `(user_id, account_id)` で所有関係を保証する。`holdings` は `(user_id, symbol)` の全口座合算を保持し、ポジション・実現損益は `stock/services/position_calculator.py`（口座×銘柄ごとの時系列移動平均）と `holding_service.rebuild_position()` に一本化する。NISA年間投資枠は受渡日（`settlement_date`、未設定の過去分は約定日フォールバック）基準で集計する
 
 ### コマンド
 
@@ -243,7 +244,8 @@ sfw uv run alembic downgrade -1
 | ジョブ | 説明 |
 |--------|------|
 | `recalc_holdings` | 保有銘柄の最新価格を取得して `price_history` に upsert し、全 holdings の損益を再計算 |
-| `update_and_notify` | ポートフォリオ全体を更新して履歴に保存し、Slack 通知を送信 |
+| `update_and_notify` | ポートフォリオ全体を更新して履歴（全体合算＋口座別スナップショット）に保存し、Slack 通知を送信 |
+| `reassign_account` | 口座の作成・既存ジュニアNISAデータ移行・誤取込の口座訂正と全銘柄リビルド（デフォルト `--dry-run`、`--apply` で確定） |
 
 ローカルで Docker Compose 起動中に手動実行する場合は、`src` ディレクトリで以下を実行します。
 

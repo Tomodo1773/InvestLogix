@@ -11,6 +11,7 @@ import { formatCurrency } from "@/lib/format"
 
 interface DividendAllocationChartProps {
   monthlyDividends: MonthlyDividendItem[] | undefined
+  accountId?: number | null
   refreshSignal: number
 }
 
@@ -69,18 +70,27 @@ export function buildPeriodOptions(
     }))
 }
 
-export function DividendAllocationChart({ monthlyDividends, refreshSignal }: DividendAllocationChartProps) {
+export function DividendAllocationChart({
+  monthlyDividends,
+  accountId = null,
+  refreshSignal,
+}: DividendAllocationChartProps) {
   const [selectedPeriod, setSelectedPeriod] = useState<string>("all")
 
   const swrParams = useMemo(() => {
-    if (selectedPeriod === "all") return undefined
+    if (selectedPeriod === "all") {
+      return accountId != null ? { accountId } : undefined
+    }
     const [y, m] = selectedPeriod.split("-")
-    return { year: Number(y), month: Number(m) }
-  }, [selectedPeriod])
+    return { year: Number(y), month: Number(m), accountId }
+  }, [selectedPeriod, accountId])
 
   const fetcher = useCallback(() => getDividendAllocation(swrParams), [swrParams])
 
-  const { data, isLoading } = useSWR(SWR_KEYS.dividendAllocation(selectedPeriod, refreshSignal), fetcher)
+  const { data, isLoading } = useSWR(
+    SWR_KEYS.dividendAllocation(selectedPeriod, accountId, refreshSignal),
+    fetcher
+  )
 
   const chartData = useMemo(() => transformDividendsToChartData(data), [data])
   const total = useMemo(() => chartData.reduce((sum, item) => sum + item.value, 0), [chartData])

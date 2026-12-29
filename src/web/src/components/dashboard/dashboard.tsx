@@ -3,6 +3,7 @@ import { useMemo, useState } from "react"
 import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import {
+  getAccountsNisaSummary,
   getDividendsMonthly,
   getHoldings,
   getPortfolioHistory,
@@ -11,6 +12,7 @@ import {
   getWeeklyPerformance,
 } from "@/lib/api/client"
 import { SWR_KEYS } from "@/lib/api/keys"
+import { useAccountStore } from "@/lib/stores/account-store"
 import { buildWeeklyChangeMap } from "@/lib/weekly-performance"
 import { AssetChart } from "./asset-chart"
 import { DividendAllocationChart } from "./dividend-allocation-chart"
@@ -23,12 +25,20 @@ import { WeeklyPerformanceCard } from "./weekly-performance-card"
 
 export function Dashboard() {
   const [refreshCount, setRefreshCount] = useState(0)
+  const selectedAccountId = useAccountStore((state) => state.selectedAccountId)
+  const currentYear = new Date().getFullYear()
 
   const {
     data: summary,
     isLoading: summaryLoading,
     mutate: mutateSummary,
-  } = useSWR(SWR_KEYS.portfolioSummary, getPortfolioSummary)
+  } = useSWR(SWR_KEYS.portfolioSummary(selectedAccountId), () => getPortfolioSummary(selectedAccountId))
+
+  const {
+    data: nisaSummaries,
+    isLoading: nisaLoading,
+    mutate: mutateNisa,
+  } = useSWR(SWR_KEYS.accountsNisaSummary(currentYear), () => getAccountsNisaSummary(currentYear))
 
   const {
     data: history,
@@ -40,13 +50,15 @@ export function Dashboard() {
     data: trades,
     isLoading: tradesLoading,
     mutate: mutateTrades,
-  } = useSWR(SWR_KEYS.transactionsMonthly, getTransactionsMonthlySummary)
+  } = useSWR(SWR_KEYS.transactionsMonthly(selectedAccountId), () =>
+    getTransactionsMonthlySummary(selectedAccountId)
+  )
 
   const {
     data: dividends,
     isLoading: dividendsLoading,
     mutate: mutateDividends,
-  } = useSWR(SWR_KEYS.dividendsMonthly, getDividendsMonthly)
+  } = useSWR(SWR_KEYS.dividendsMonthly(selectedAccountId), () => getDividendsMonthly(selectedAccountId))
 
   const {
     data: weeklyPerformance,
@@ -58,12 +70,13 @@ export function Dashboard() {
     data: holdings,
     isLoading: holdingsLoading,
     mutate: mutateHoldings,
-  } = useSWR(SWR_KEYS.holdings, getHoldings)
+  } = useSWR(SWR_KEYS.holdings(selectedAccountId), () => getHoldings(selectedAccountId))
 
   const weeklyChangeMap = useMemo(() => buildWeeklyChangeMap(weeklyPerformance), [weeklyPerformance])
 
   const isRefreshing =
     summaryLoading ||
+    nisaLoading ||
     historyLoading ||
     tradesLoading ||
     dividendsLoading ||
@@ -72,6 +85,7 @@ export function Dashboard() {
 
   const handleRefresh = () => {
     mutateSummary()
+    mutateNisa()
     mutateHistory()
     mutateTrades()
     mutateDividends()
@@ -79,6 +93,8 @@ export function Dashboard() {
     mutateHoldings()
     setRefreshCount((c) => c + 1)
   }
+
+  const isAccountFiltered = selectedAccountId !== null
 
   return (
     <div className="mx-auto max-w-7xl space-y-6 p-4 md:p-6">
@@ -90,8 +106,12 @@ export function Dashboard() {
         </Button>
       </div>
       <StatCards summary={summary} isLoading={summaryLoading} />
-      <NisaLimitGauge data={trades} isLoading={tradesLoading} />
-      <AssetChart history={history} isLoading={historyLoading} />
+      <NisaLimitGauge
+        summaries={nisaSummaries}
+        selectedAccountId={selectedAccountId}
+        isLoading={nisaLoading}
+      />
+      <AssetChart history={history} isLoading={historyLoading} showAllAccountsBadge={isAccountFiltered} />
       <div className="hidden md:block">
         <SectorTreemap data={holdings} isLoading={holdingsLoading} weeklyChangeMap={weeklyChangeMap} />
       </div>
@@ -100,18 +120,24 @@ export function Dashboard() {
           performers={weeklyPerformance?.top_performers}
           direction="top"
           isLoading={weeklyPerformanceLoading}
+          showAllAccountsBadge={isAccountFiltered}
         />
         <WeeklyPerformanceCard
           performers={weeklyPerformance?.bottom_performers}
           direction="bottom"
           isLoading={weeklyPerformanceLoading}
+          showAllAccountsBadge={isAccountFiltered}
         />
       </div>
       <div className="grid gap-6 lg:grid-cols-2">
         <TradeChart data={trades} isLoading={tradesLoading} />
         <DividendChart data={dividends} isLoading={dividendsLoading} />
       </div>
-      <DividendAllocationChart monthlyDividends={dividends} refreshSignal={refreshCount} />
+      <DividendAllocationChart
+        monthlyDividends={dividends}
+        accountId={selectedAccountId}
+        refreshSignal={refreshCount}
+      />
     </div>
   )
 }

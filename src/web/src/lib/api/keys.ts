@@ -6,26 +6,40 @@
  * 更新系の処理から「どのキャッシュを落とすべきか」を表明できなくなる。
  * キーはここだけで定義する。
  */
+export const withAccountQuery = (base: string, accountId: number | null | undefined) => {
+  if (accountId == null) return base
+  const sep = base.includes("?") ? "&" : "?"
+  return `${base}${sep}account_id=${encodeURIComponent(String(accountId))}`
+}
+
 export const SWR_KEYS = {
   me: "/api/v1/users/me",
-  portfolioSummary: "/api/v1/portfolio/summary",
+  accounts: "/api/v1/accounts/",
+  accountsNisaSummary: (year: number) => `/api/v1/accounts/nisa-summary?year=${year}`,
+  portfolioSummary: (accountId: number | null = null) =>
+    withAccountQuery("/api/v1/portfolio/summary", accountId),
   portfolioHistory: "/api/v1/portfolio/history",
   weeklyPerformance: "/api/v1/portfolio/weekly-performance",
-  holdings: "/api/v1/holdings/",
-  transactions: "/api/v1/transactions/",
-  transactionsMonthly: "/api/v1/transactions/monthly-summary",
-  dividends: "/api/v1/dividends/",
-  dividendsMonthly: "/api/v1/dividends/monthly",
+  holdings: (accountId: number | null = null) => withAccountQuery("/api/v1/holdings/", accountId),
+  transactions: (accountId: number | null = null) => withAccountQuery("/api/v1/transactions/", accountId),
+  transactionsMonthly: (accountId: number | null = null) =>
+    withAccountQuery("/api/v1/transactions/monthly-summary", accountId),
+  dividends: (accountId: number | null = null) => withAccountQuery("/api/v1/dividends/", accountId),
+  dividendsMonthly: (accountId: number | null = null) =>
+    withAccountQuery("/api/v1/dividends/monthly", accountId),
   stocks: "/api/v1/stocks/",
   stockSplits: "/api/v1/stock-splits/",
 
-  holdingBySymbol: (symbol: string) => `/api/v1/holdings/?symbol=${symbol}`,
-  transactionsBySymbol: (symbol: string) => `/api/v1/transactions/?symbol=${symbol}`,
-  dividendsBySymbol: (symbol: string) => `/api/v1/dividends/?symbol=${symbol}`,
+  holdingBySymbol: (symbol: string, accountId: number | null = null) =>
+    withAccountQuery(`/api/v1/holdings/?symbol=${symbol}`, accountId),
+  transactionsBySymbol: (symbol: string, accountId: number | null = null) =>
+    withAccountQuery(`/api/v1/transactions/?symbol=${symbol}`, accountId),
+  dividendsBySymbol: (symbol: string, accountId: number | null = null) =>
+    withAccountQuery(`/api/v1/dividends/?symbol=${symbol}`, accountId),
   stockSplitsBySymbol: (symbol: string) => `/api/v1/stock-splits/?symbol=${symbol}`,
   priceHistory: (symbol: string, interval: string, limit: number) =>
     `/api/v1/symbols/${symbol}/price-history?interval=${interval}&limit=${limit}`,
-  /** 期間で絞り込むため配列キーを使う。refreshSignalは明示的な再取得のトリガ */
-  dividendAllocation: (period: string, refreshSignal: number) =>
-    ["/api/v1/dividends/by-symbol", period, refreshSignal] as const,
+  /** 期間・口座で絞り込むため配列キーを使う。refreshSignalは明示的な再取得のトリガ */
+  dividendAllocation: (period: string, accountId: number | null, refreshSignal: number) =>
+    ["/api/v1/dividends/by-symbol", period, accountId ?? "all", refreshSignal] as const,
 } as const

@@ -3,6 +3,7 @@ import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { accessLogout } from "@/lib/auth"
 import { useCurrentUser } from "@/lib/hooks/use-current-user"
+import { AccountSwitcher } from "./account-switcher"
 import { MobileNav } from "./mobile-nav"
 import { Sidebar } from "./sidebar"
 
@@ -18,7 +19,7 @@ export function AppLayout({ children }: AppLayoutProps) {
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="border-b bg-card">
-          <div className="flex h-16 items-center justify-between px-4">
+          <div className="flex min-h-16 flex-wrap items-center justify-between gap-2 px-4 py-2">
             <div className="flex items-center gap-3">
               <MobileNav />
               <div className="flex items-center gap-3 md:hidden">
@@ -28,6 +29,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                   <p className="text-xs text-muted-foreground">Portfolio Manager</p>
                 </div>
               </div>
+              <AccountSwitcher />
             </div>
             <div className="flex items-center gap-3">
               {user && <span className="text-sm text-muted-foreground">{user.username}</span>}

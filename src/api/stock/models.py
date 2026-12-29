@@ -10,6 +10,7 @@ from sqlalchemy import (
     Enum,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -146,10 +147,41 @@ class User(Base):
     slack_user_id = Column(String(100), unique=True)  # [USER_INPUT] Slack User ID
     is_admin = Column(Boolean, default=False)  # [SYSTEM] 管理者権限フラグ
 
+    accounts = relationship("Account", back_populates="user")
     holdings = relationship("Holding", back_populates="user")
     transactions = relationship("Transaction", back_populates="user")
     dividend = relationship("Dividend", back_populates="user")
     portfolio_history = relationship("PortfolioHistory", back_populates="user")
+
+
+class Account(Base):
+    """
+    証券口座（名義の器）を管理するテーブル
+    """
+
+    __tablename__ = "accounts"
+
+    account_id = Column(Integer, primary_key=True)  # [SYSTEM] 口座ID
+    user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)  # [SYSTEM] ユーザーID
+    name = Column(String(50), nullable=False)  # [USER_INPUT] 口座名 (例: "自分", "長男", "次男")
+    nisa_type = Column(
+        Enum("adult", "minor", name="nisa_types"),
+        nullable=False,
+        default="adult",
+    )  # [USER_INPUT] NISA枠ルール区分 ("adult": 成人NISA, "minor": こどもNISA)
+    created_at = Column(DateTime(timezone=True), default=get_jst_now)  # [SYSTEM] 登録日時（JST）
+
+    user = relationship("User", back_populates="accounts")
+    transactions = relationship("Transaction", back_populates="account", overlaps="user,transactions")
+    dividends = relationship("Dividend", back_populates="account", overlaps="user,dividend")
+    portfolio_history = relationship(
+        "PortfolioHistory", back_populates="account", overlaps="user,portfolio_history"
+    )
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "name", name="uq_accounts_user_name"),
+        UniqueConstraint("user_id", "account_id", name="uq_accounts_user_account"),
+    )
 
 
 class Holding(Base):
@@ -192,6 +224,7 @@ class Transaction(Base):
 
     transaction_id = Column(Integer, primary_key=True)  # [SYSTEM] トランザクションID
     user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)  # [SYSTEM] ユーザーID
+    account_id = Column(Integer, nullable=False)  # [USER_INPUT] 口座ID
     symbol = Column(String(15), ForeignKey("stocks.symbol"), nullable=False)  # [USER_INPUT] 銘柄コード
     transaction_type = Column(
         Enum("buy", "sell", name="transaction_types"), nullable=False
@@ -204,6 +237,7 @@ class Transaction(Base):
     transaction_date = Column(
         DateTime(timezone=True), default=get_jst_now
     )  # [USER_INPUT] トランザクション日時（JST固定）
+    settlement_date = Column(Date, nullable=True)  # [USER_INPUT] 受渡日（NISA年間枠集計基準）
     account_type = Column(
         Enum(
             "ジュニアNISA", "旧NISA", "NISA(つみたて投資枠)", "NISA(成長投資枠)", "特定", name="account_types"
@@ -216,11 +250,29 @@ class Transaction(Base):
         Float, default=0.0, nullable=False
     )  # [AUTO_CALC] この取引での実現損益（売却時のみ。買付時は0）
 
-    user = relationship("User", back_populates="transactions")
+    user = relationship("User", back_populates="transactions", overlaps="account,transactions")
+    account = relationship("Account", back_populates="transactions", overlaps="user,transactions")
     stock = relationship("Stock", back_populates="transactions")
 
     __table_args__ = (
-        Index("ix_transactions_user_symbol_account_type", "user_id", "symbol", "account_type"),
+        ForeignKeyConstraint(
+            ["user_id", "account_id"],
+            ["accounts.user_id", "accounts.account_id"],
+            name="fk_transactions_user_account",
+        ),
+        Index(
+            "ix_transactions_user_symbol_account_type",
+            "user_id",
+            "symbol",
+            "account_type",
+        ),
+        Index(
+            "ix_transactions_user_account_date",
+            "user_id",
+            "account_id",
+            "transaction_date",
+            "transaction_id",
+        ),
         Index(
             "ix_transactions_user_id_transaction_date_transaction_id",
             "user_id",
@@ -239,6 +291,7 @@ class PortfolioHistory(Base):
 
     history_id = Column(Integer, primary_key=True)  # [SYSTEM] 履歴ID
     user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)  # [SYSTEM] ユーザーID
+    account_id = Column(Integer, nullable=True)  # [SYSTEM] 口座ID（NULLは全口座合算）
     date = Column(
         DateTime(timezone=True), nullable=False, default=get_jst_now
     )  # [SYSTEM] 記録日時（JST固定）
@@ -251,9 +304,23 @@ class PortfolioHistory(Base):
     total_pl = Column(Float, nullable=False, default=0.0)  # [AUTO_CALC] 全体損益合計
     total_pl_percentage = Column(Float, nullable=False, default=0.0)  # [AUTO_CALC] 全体損益率
 
-    user = relationship("User", back_populates="portfolio_history")
+    user = relationship("User", back_populates="portfolio_history", overlaps="account,portfolio_history")
+    account = relationship("Account", back_populates="portfolio_history", overlaps="user,portfolio_history")
 
-    __table_args__ = (UniqueConstraint("user_id", "date", name="uq_user_date_portfolio"),)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["user_id", "account_id"],
+            ["accounts.user_id", "accounts.account_id"],
+            name="fk_portfolio_history_user_account",
+        ),
+        UniqueConstraint(
+            "user_id",
+            "account_id",
+            "date",
+            name="uq_portfolio_history_user_account_date",
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
 
 
 class PriceHistory(Base):
@@ -283,6 +350,7 @@ class Dividend(Base):
 
     dividend_id = Column(Integer, primary_key=True)  # [SYSTEM] 配当ID
     user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)  # [SYSTEM] ユーザーID
+    account_id = Column(Integer, nullable=False)  # [USER_INPUT] 口座ID
     symbol = Column(String(15), ForeignKey("stocks.symbol"), nullable=False)  # [USER_INPUT] 銘柄コード
     payment_date = Column(
         DateTime(timezone=True), nullable=False, default=get_jst_now
@@ -292,10 +360,23 @@ class Dividend(Base):
     tax = Column(Float)  # [USER_INPUT] 税金
     fee = Column(Float)  # [USER_INPUT] 手数料
 
-    user = relationship("User", back_populates="dividend")
+    user = relationship("User", back_populates="dividend", overlaps="account,dividends")
+    account = relationship("Account", back_populates="dividends", overlaps="user,dividend")
     stock = relationship("Stock", back_populates="dividend")
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["user_id", "account_id"],
+            ["accounts.user_id", "accounts.account_id"],
+            name="fk_dividend_user_account",
+        ),
+        Index(
+            "ix_dividend_user_account_payment_date",
+            "user_id",
+            "account_id",
+            "payment_date",
+            "dividend_id",
+        ),
         Index(
             "ix_dividend_user_id_payment_date_dividend_id",
             "user_id",

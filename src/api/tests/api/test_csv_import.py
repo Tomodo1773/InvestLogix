@@ -39,6 +39,7 @@ class TestParseCsvContent:
         assert tx.fee == 0.0
         assert tx.tax == 0.0
         assert tx.transaction_date == datetime(2024, 1, 30, tzinfo=JST)
+        assert tx.settlement_date == date(2024, 2, 1)
 
     def test_parse_foreign_csv(self):
         """外貨建てCSVのパーステスト（実際のSBI証券フォーマット: YYYY年MM月DD日形式）"""
@@ -58,6 +59,7 @@ class TestParseCsvContent:
         assert tx.usd_price == 100.0
         assert tx.account_type == "NISA(成長投資枠)"
         assert tx.transaction_date == datetime(2024, 1, 30, tzinfo=JST)
+        assert tx.settlement_date == date(2024, 2, 1)
 
     def test_parse_foreign_usd_settlement_csv(self):
         """外貨決済の米国株CSVはUSD単価を保持し、円建て単価は未補完にする"""
@@ -357,3 +359,49 @@ class TestDetectNewTransactions:
 
         # USD単価が同じなので登録済みと判断され、差分なし
         assert len(new_transactions) == 0
+
+    def test_duplicate_same_day_transactions_preserved_with_counter(self):
+        """同口座・同日・同銘柄・同額の2回約定がCounter差分で潰れず保持されること"""
+        tx1 = ParsedTransaction(
+            symbol="1234",
+            name="テスト株式",
+            transaction_type="買付",
+            quantity=10.0,
+            price=1000.0,
+            usd_price=None,
+            account_type="NISA(つみたて投資枠)",
+            fee=0.0,
+            tax=0.0,
+            transaction_date=datetime(2027, 1, 15, tzinfo=JST),
+            settlement_date=date(2027, 1, 19),
+        )
+        tx2 = ParsedTransaction(
+            symbol="1234",
+            name="テスト株式",
+            transaction_type="買付",
+            quantity=10.0,
+            price=1000.0,
+            usd_price=None,
+            account_type="NISA(つみたて投資枠)",
+            fee=0.0,
+            tax=0.0,
+            transaction_date=datetime(2027, 1, 15, tzinfo=JST),
+            settlement_date=date(2027, 1, 19),
+        )
+
+        # 既存0件なら2件とも新規
+        assert len(detect_new_transactions([tx1, tx2], [])) == 2
+
+        class MockTx:
+            symbol = "1234"
+            transaction_type = "buy"
+            quantity = 10.0
+            price = 1000.0
+            usd_price = None
+            account_type = "NISA(つみたて投資枠)"
+            fee = 0.0
+            tax = 0.0
+            transaction_date = datetime(2027, 1, 15, tzinfo=JST)
+
+        # 既存1件なら残り1件が新規
+        assert len(detect_new_transactions([tx1, tx2], [MockTx()])) == 1

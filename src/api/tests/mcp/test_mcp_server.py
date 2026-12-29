@@ -110,6 +110,7 @@ async def test_mcp_rejects_unregistered_access_user(setup_database: AsyncEngine)
 async def test_mcp_exposes_read_only_tools_with_fixed_schemas_and_holding_sorting(
     client,
     auth_user: AccessIdentity,
+    default_account_id: int,
     create_transaction,
     create_dividend,
     setup_database: AsyncEngine,
@@ -155,10 +156,14 @@ async def test_mcp_exposes_read_only_tools_with_fixed_schemas_and_holding_sortin
 
     other_identity = await _create_user(setup_database, "other-user", "other@example.com")
     api_app.dependency_overrides[get_access_identity] = lambda: other_identity
+    other_accounts_resp = await client.get("/api/v1/accounts/")
+    assert other_accounts_resp.status_code == 200
+    other_account_id = other_accounts_resp.json()[0]["account_id"]
     response = await client.post(
         "/api/v1/transactions/",
         json={
             "symbol": "AAPL",
+            "account_id": other_account_id,
             "transaction_type": "buy",
             "quantity": 1000,
             "price": 36000,
@@ -174,6 +179,7 @@ async def test_mcp_exposes_read_only_tools_with_fixed_schemas_and_holding_sortin
         "/api/v1/dividends/",
         json={
             "symbol": "AAPL",
+            "account_id": other_account_id,
             "payment_date": "2024-04-02T00:00:00+09:00",
             "shares_owned": 1000,
             "total_amount": 99999,
@@ -225,6 +231,7 @@ async def test_mcp_exposes_read_only_tools_with_fixed_schemas_and_holding_sortin
             "/api/v1/transactions/",
             json={
                 "symbol": "8058",
+                "account_id": default_account_id,
                 "transaction_type": "sell",
                 "quantity": 100,
                 "price": 3200,
@@ -239,6 +246,7 @@ async def test_mcp_exposes_read_only_tools_with_fixed_schemas_and_holding_sortin
             "/api/v1/transactions/",
             json={
                 "symbol": "AAPL",
+                "account_id": default_account_id,
                 "transaction_type": "sell",
                 "quantity": 10,
                 "price": 40000,
@@ -354,7 +362,14 @@ async def test_mcp_exposes_read_only_tools_with_fixed_schemas_and_holding_sortin
     assert set(detail) == expected_detail_fields
     assert detail["symbol"] == "AAPL"
     assert detail["quantity"] == 10
-    assert detail["account_holdings"] == [{"account_type": "特定", "quantity": 10.0}]
+    assert detail["account_holdings"] == [
+        {
+            "account_id": default_account_id,
+            "account_name": "自分",
+            "account_type": "特定",
+            "quantity": 10.0,
+        }
+    ]
     assert detail["last_updated"].endswith("+09:00")
     assert "user_id" not in detail
     assert sold_holdings_result.structured_content == {"holdings": []}

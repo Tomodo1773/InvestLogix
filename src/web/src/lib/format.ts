@@ -72,3 +72,7 @@ export function formatDate(dateString: string): string {
     day: "2-digit",
   })
 }
+
+export function formatNisaType(nisaType: "adult" | "minor"): string {
+  return nisaType === "minor" ? "こどもNISA" : "成人NISA"
+}

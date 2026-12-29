@@ -7,17 +7,23 @@ import { DividendsTable } from "@/components/dividends/dividends-table"
 import { Button } from "@/components/ui/button"
 import { getDividends, getDividendsMonthly } from "@/lib/api/client"
 import { SWR_KEYS } from "@/lib/api/keys"
+import { useAccountStore } from "@/lib/stores/account-store"
 
 export default function Dividends() {
   const [refreshCount, setRefreshCount] = useState(0)
+  const selectedAccountId = useAccountStore((state) => state.selectedAccountId)
 
-  const { data: dividends, isLoading, mutate } = useSWR(SWR_KEYS.dividends, getDividends)
+  const {
+    data: dividends,
+    isLoading,
+    mutate,
+  } = useSWR(SWR_KEYS.dividends(selectedAccountId), () => getDividends(selectedAccountId))
 
   const {
     data: dividendsMonthly,
     isLoading: monthlyLoading,
     mutate: mutateMonthly,
-  } = useSWR(SWR_KEYS.dividendsMonthly, getDividendsMonthly)
+  } = useSWR(SWR_KEYS.dividendsMonthly(selectedAccountId), () => getDividendsMonthly(selectedAccountId))
 
   const isRefreshing = isLoading || monthlyLoading
 
@@ -38,7 +44,11 @@ export default function Dividends() {
       </div>
       <div className="grid gap-6 lg:grid-cols-2">
         <DividendChart data={dividendsMonthly} isLoading={monthlyLoading} />
-        <DividendAllocationChart monthlyDividends={dividendsMonthly} refreshSignal={refreshCount} />
+        <DividendAllocationChart
+          monthlyDividends={dividendsMonthly}
+          accountId={selectedAccountId}
+          refreshSignal={refreshCount}
+        />
       </div>
       <DividendsTable dividends={dividends} isLoading={isLoading} />
     </div>

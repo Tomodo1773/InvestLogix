@@ -42,8 +42,10 @@ class StockSplitService:
         self.db.add(db_split)
         await self.db.flush()
 
-        # 調整値を再計算（ユーザーの取引のみ対象）
-        await self.recalculate_adjusted_values(split_data.symbol, user_id)
+        # 調整値・保有ポジション・実現損益を rebuild_position で一括同期する
+        from .holding_service import rebuild_position
+
+        await rebuild_position(self.db, user_id, split_data.symbol, fallback_to_external=False)
 
         await self.db.flush()
         await self.db.refresh(db_split)
@@ -164,8 +166,10 @@ class StockSplitService:
         await self.db.delete(split)
         await self.db.flush()
 
-        # 調整値を再計算（ユーザーの取引のみ対象）
-        await self.recalculate_adjusted_values(symbol, user_id)
+        # 調整値・保有ポジション・実現損益を rebuild_position で一括同期する
+        from .holding_service import rebuild_position
+
+        await rebuild_position(self.db, user_id, symbol, fallback_to_external=False)
 
         await self.db.flush()
         logger.info(

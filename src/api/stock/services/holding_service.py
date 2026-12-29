@@ -1,14 +1,17 @@
 from typing import NamedTuple
 
 from loguru import logger
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from .. import models
+from .. import models, schemas
 from ..models import Holding, Stock
 from ..schemas import AccountType, SecurityType
 from ..services import alphavantage_service, investment_trust_service
+from .account_service import ensure_account_exists
+from .errors import InsufficientHoldingQuantityError
+from .position_calculator import QUANTITY_EPSILON, PositionReplayResult, replay_symbol_transactions
 from .stock_price_fetcher import (
     fetch_japan_stock_prices,
     fetch_us_stock_prices,
@@ -22,20 +25,47 @@ class HoldingUpdateResult(NamedTuple):
     price_fetch_failed: bool
 
 
+class PlMetrics(NamedTuple):
+    """評価額・損益・損益率の算出結果。"""
+
+    market_value: float
+    market_value_usd: float | None
+    unrealized_pl: float
+    unrealized_pl_percentage: float
+    total_pl: float
+    total_pl_percentage: float
+
+
+def _compute_pl_metrics(
+    *,
+    current_price: float,
+    current_price_usd: float | None,
+    quantity: float,
+    total_cost: float,
+    realized_pl: float,
+    total_dividend: float,
+) -> PlMetrics:
+    """現在値とポジションから評価額・評価損益・全体損益を一元計算する純関数。"""
+    market_value = current_price * quantity
+    market_value_usd = current_price_usd * quantity if current_price_usd is not None else None
+    unrealized_pl = market_value - total_cost
+    unrealized_pl_percentage = (unrealized_pl / total_cost * 100) if total_cost > 0 else 0.0
+    total_pl = unrealized_pl + realized_pl + total_dividend
+    total_pl_percentage = (total_pl / total_cost * 100) if total_cost > 0 else 0.0
+    return PlMetrics(
+        market_value=market_value,
+        market_value_usd=market_value_usd,
+        unrealized_pl=unrealized_pl,
+        unrealized_pl_percentage=unrealized_pl_percentage,
+        total_pl=total_pl,
+        total_pl_percentage=total_pl_percentage,
+    )
+
+
 async def get_japan_stock_price(
     symbol: str, db: AsyncSession, *, fallback_to_external: bool = False
 ) -> float:
-    """
-    日本株の最新株価を取得します（price_history からの DB 引き）。
-
-    Args:
-        symbol: 証券コード
-        db: DBセッション
-        fallback_to_external: DB に該当が無いとき外部APIへフォールバックするか
-
-    Returns:
-        最新株価。取得できない場合は0
-    """
+    """日本株の最新株価を取得します（price_history からの DB 引き）。"""
     prices = await fetch_japan_stock_prices(
         symbol, days_back=7, db=db, fallback_to_external=fallback_to_external
     )
@@ -50,17 +80,7 @@ async def get_japan_stock_price(
 async def get_us_stock_price(
     symbol: str, db: AsyncSession, *, fallback_to_external: bool = False
 ) -> tuple[float, float | None]:
-    """
-    米国株・ETFの最新株価をドル建てと円建てで取得します（price_history からの DB 引き）。
-
-    Args:
-        symbol: ティッカーシンボル
-        db: DBセッション
-        fallback_to_external: DB に該当が無いとき外部APIへフォールバックするか
-
-    Returns:
-        tuple[float, float | None]: (最新株価JPY, 最新株価USD)。取得できない場合は(0, None)
-    """
+    """米国株・ETFの最新株価をドル建てと円建てで取得します（price_history からの DB 引き）。"""
     try:
         usdjpy_rate = await alphavantage_service.fetch_usdjpy_rate()
     except Exception as e:
@@ -89,18 +109,7 @@ async def get_us_stock_price(
 async def get_current_price(
     stock: Stock, db: AsyncSession, *, fallback_to_external: bool = False
 ) -> tuple[float, float | None]:
-    """
-    証券種別と通貨に基づいて最新株価を取得します。
-    日本株、米国株、米国ETF、投資信託に対応します。
-
-    Args:
-        stock: 銘柄情報
-        db: DBセッション
-        fallback_to_external: DB に該当が無いとき外部APIへフォールバックするか（投資信託は対象外）
-
-    Returns:
-        tuple[float, float | None]: (最新株価JPY, 最新株価USD)
-    """
+    """証券種別と通貨に基づいて最新株価を取得します。"""
     if stock.security_type == SecurityType.STOCK:
         if stock.currency == "JPY":
             return await get_japan_stock_price(
@@ -115,118 +124,23 @@ async def get_current_price(
     return 0.0, None
 
 
-async def calculate_holding_from_transactions(
-    db: AsyncSession,
-    user_id: int,
-    symbol: str,
-):
-    """
-    トランザクション履歴から保有数量と取得価格を計算する
-    株式分割がある場合は調整済み値を使用する
-
-    Args:
-        db (AsyncSession): データベースセッション
-        user_id (int): ユーザーID
-        symbol (str): 銘柄コード
-
-    Returns:
-        tuple[float, float, float]: 保有数量、平均取得単価、取得価格合計
-    """
-    # 購入トランザクションの集計（調整済み値を優先使用）
-    buy_query = select(
-        func.sum(func.coalesce(models.Transaction.adjusted_quantity, models.Transaction.quantity)).label(
-            "total_quantity"
-        ),
-        func.sum(
-            func.coalesce(models.Transaction.adjusted_quantity, models.Transaction.quantity)
-            * func.coalesce(models.Transaction.adjusted_price, models.Transaction.price)
-        ).label("total_cost"),
-    ).where(
-        models.Transaction.user_id == user_id,
-        models.Transaction.symbol == symbol,
-        models.Transaction.transaction_type == "buy",
+async def _fetch_symbol_transactions(db: AsyncSession, user_id: int, symbol: str) -> list[models.Transaction]:
+    query = (
+        select(models.Transaction)
+        .where(models.Transaction.user_id == user_id, models.Transaction.symbol == symbol)
+        .order_by(models.Transaction.transaction_date.asc(), models.Transaction.transaction_id.asc())
     )
-    buy_result = await db.execute(buy_query)
-    buy_data = buy_result.fetchone()
-    total_buy_quantity = float(buy_data.total_quantity or 0)
-    total_buy_cost = float(buy_data.total_cost or 0)
-
-    # 売却トランザクションの集計（調整済み値を優先使用）
-    sell_query = select(
-        func.sum(func.coalesce(models.Transaction.adjusted_quantity, models.Transaction.quantity))
-    ).where(
-        models.Transaction.user_id == user_id,
-        models.Transaction.symbol == symbol,
-        models.Transaction.transaction_type == "sell",
-    )
-    sell_result = await db.execute(sell_query)
-    total_sell_quantity = float(sell_result.scalar() or 0)
-
-    # 現在の保有数量と平均取得単価を計算
-    current_quantity = total_buy_quantity - total_sell_quantity
-    average_cost = total_buy_cost / total_buy_quantity if total_buy_quantity > 0 else 0
-    current_total_cost = current_quantity * average_cost
-
-    logger.info(
-        "Transactionを取得しました action=aggregate user_id={} symbol={} total_buy_quantity={} total_sell_quantity={}",
-        user_id,
-        symbol,
-        total_buy_quantity,
-        total_sell_quantity,
-    )
-
-    return current_quantity, average_cost, current_total_cost
-
-
-async def calculate_realized_pl_from_transactions(
-    db: AsyncSession,
-    user_id: int,
-    symbol: str,
-) -> float:
-    """
-    売却取引の実現損益合計を取得する
-
-    Args:
-        db (AsyncSession): データベースセッション
-        user_id (int): ユーザーID
-        symbol (str): 銘柄コード
-
-    Returns:
-        float: 売却取引の実現損益合計（該当がなければ0）
-    """
-
-    realized_pl_query = select(func.sum(models.Transaction.realized_pl)).where(
-        models.Transaction.user_id == user_id,
-        models.Transaction.symbol == symbol,
-        models.Transaction.transaction_type == "sell",
-    )
-    result = await db.execute(realized_pl_query)
-    realized_pl = float(result.scalar() or 0)
-    logger.info(
-        "Transactionを取得しました action=aggregate user_id={} symbol={} realized_pl={}",
-        user_id,
-        symbol,
-        realized_pl,
-    )
-    return realized_pl
+    result = await db.execute(query)
+    return list(result.scalars().all())
 
 
 async def calculate_total_dividend_after_tax(
     db: AsyncSession,
     user_id: int,
     symbol: str,
+    account_id: int | None = None,
 ) -> float:
-    """指定銘柄の配当総額（税・手数料控除後）を取得する
-
-    Args:
-        db (AsyncSession): データベースセッション
-        user_id (int): ユーザーID
-        symbol (str): 銘柄コード
-
-    Returns:
-        float: 税・手数料控除後の配当総額（該当がなければ0）
-    """
-
+    """指定銘柄の配当総額（税・手数料控除後）を取得する。"""
     dividend_query = select(
         func.sum(
             models.Dividend.total_amount
@@ -234,16 +148,27 @@ async def calculate_total_dividend_after_tax(
             - func.coalesce(models.Dividend.fee, 0)
         )
     ).where(models.Dividend.user_id == user_id, models.Dividend.symbol == symbol)
+    if account_id is not None:
+        dividend_query = dividend_query.where(models.Dividend.account_id == account_id)
 
     result = await db.execute(dividend_query)
     total_dividend = float(result.scalar() or 0)
     logger.info(
-        "Dividendを取得しました action=aggregate user_id={} symbol={} total_dividend={}",
+        "Dividendを取得しました action=aggregate user_id={} symbol={} account_id={} total_dividend={}",
         user_id,
         symbol,
+        account_id,
         total_dividend,
     )
     return total_dividend
+
+
+async def acquire_symbol_lock(db: AsyncSession, user_id: int, symbol: str) -> None:
+    """同一 (user_id, symbol) に対する同時更新をトランザクション単位で直列化する。"""
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+        {"lock_key": f"holding:{user_id}:{symbol}"},
+    )
 
 
 async def calculate_holding_pl(
@@ -251,47 +176,37 @@ async def calculate_holding_pl(
     holding: models.Holding,
     *,
     fallback_to_external: bool = False,
+    transactions: list[models.Transaction] | None = None,
+    replay: PositionReplayResult | None = None,
 ) -> HoldingUpdateResult:
-    """
-    保有銘柄の損益情報を計算して更新する
+    """保有銘柄の損益情報を時系列リプレイで計算して更新する。
 
     Args:
-        db (AsyncSession): データベースセッション
-        holding (models.Holding): 更新対象のホールディング。
-            ``Holding.stock`` リレーションを ``selectinload`` 等で eager load 済みであること。
-            未ロードのまま渡すと AsyncSession 上で遅延ロードが走り MissingGreenlet 例外になる。
+        db: データベースセッション
+        holding: 更新対象の Holding（Holding.stock が eager load 済みであること）
         fallback_to_external: price_history に該当が無いとき外部APIで補填するか
-
-    Returns:
-        HoldingUpdateResult: updated=損益計算まで進めたか、price_fetch_failed=価格取得が失敗扱いか
+        transactions: 取得済みの取引一覧（省略時はDBから取得）
+        replay: 計算済みのリプレイ結果（省略時は内部で計算）
     """
     stock = holding.stock
     if not stock:
         logger.info("Stockが見つかりませんでした action=select symbol={}", holding.symbol)
         return HoldingUpdateResult(updated=False, price_fetch_failed=True)
-    logger.info(
-        "Stockを取得しました action=select user_id={} symbol={} found=true",
-        holding.user_id,
-        holding.symbol,
-    )
 
-    # トランザクション履歴から最新の保有情報を取得
-    new_quantity, new_average_cost, new_total_cost = await calculate_holding_from_transactions(
-        db, holding.user_id, holding.symbol
-    )
+    if transactions is None:
+        transactions = await _fetch_symbol_transactions(db, holding.user_id, holding.symbol)
+    if replay is None:
+        replay = replay_symbol_transactions(transactions, symbol=holding.symbol)
 
-    # 保有情報を更新（数量、平均取得単価、取得価格合計のみ）
-    holding.quantity = new_quantity
-    holding.average_cost = new_average_cost
-    holding.total_cost = new_total_cost
+    for tx in transactions:
+        tx.realized_pl = replay.realized_pl_by_tx_id.get(tx.transaction_id, 0.0)
 
-    # 実現損益をトランザクションから再集計
-    holding.realized_pl = await calculate_realized_pl_from_transactions(db, holding.user_id, holding.symbol)
-
-    # 配当総額を配当テーブルから再集計（税・手数料控除後）
+    holding.quantity = replay.total.quantity
+    holding.average_cost = replay.total.average_cost
+    holding.total_cost = replay.total.total_cost
+    holding.realized_pl = replay.total.realized_pl
     holding.total_dividend = await calculate_total_dividend_after_tax(db, holding.user_id, holding.symbol)
 
-    # 現在値を取得（保有数ゼロの銘柄は売却済み・上場廃止扱いとして価格取得自体をスキップする）
     if holding.quantity > 0:
         current_price, current_price_usd = await get_current_price(
             stock, db, fallback_to_external=fallback_to_external
@@ -299,13 +214,13 @@ async def calculate_holding_pl(
         price_fetch_failed = current_price <= 0
     else:
         current_price = 0.0
+        current_price_usd = None
         price_fetch_failed = False
 
     if current_price > 0:
         holding.current_price = current_price
         holding.current_price_usd = current_price_usd
     elif current_price == 0 and holding.current_price is None:
-        # 上場廃止などで株価が取得できない場合は0を設定
         holding.current_price = 0.0
 
     if price_fetch_failed:
@@ -315,75 +230,96 @@ async def calculate_holding_pl(
             holding.symbol,
         )
 
-    # 現在値がない場合でも、初回取得時以外は既存の価格で計算を続行
-    # 上場廃止銘柄でも実現損益と配当を反映するため、損益計算は必ず実行
     if holding.current_price is None:
-        # 完全に価格情報がない初回のみスキップ
         logger.info(
             "Holdingsの更新をスキップしました action=update symbol={} reason=no_current_price",
             holding.symbol,
         )
         return HoldingUpdateResult(updated=False, price_fetch_failed=True)
 
-    # 時価評価額の計算
-    holding.market_value = holding.current_price * holding.quantity
-    holding.market_value_usd = (
-        holding.current_price_usd * holding.quantity if holding.current_price_usd is not None else None
+    metrics = _compute_pl_metrics(
+        current_price=holding.current_price,
+        current_price_usd=holding.current_price_usd,
+        quantity=holding.quantity,
+        total_cost=holding.total_cost,
+        realized_pl=holding.realized_pl or 0.0,
+        total_dividend=holding.total_dividend or 0.0,
     )
-
-    # 含み損益（純粋な含み益のみ）
-    holding.unrealized_pl = holding.market_value - holding.total_cost
-
-    # 含み損益率
-    holding.unrealized_pl_percentage = (
-        (holding.unrealized_pl / holding.total_cost * 100) if holding.total_cost > 0 else 0.0
-    )
-
-    # 全体損益（含み益 + 実現損益 + 配当）
-    holding.total_pl = holding.unrealized_pl + (holding.realized_pl or 0.0) + (holding.total_dividend or 0.0)
-
-    # 全体損益率
-    holding.total_pl_percentage = (
-        (holding.total_pl / holding.total_cost * 100) if holding.total_cost > 0 else 0.0
-    )
+    holding.market_value = metrics.market_value
+    holding.market_value_usd = metrics.market_value_usd
+    holding.unrealized_pl = metrics.unrealized_pl
+    holding.unrealized_pl_percentage = metrics.unrealized_pl_percentage
+    holding.total_pl = metrics.total_pl
+    holding.total_pl_percentage = metrics.total_pl_percentage
 
     return HoldingUpdateResult(updated=True, price_fetch_failed=price_fetch_failed)
 
 
-async def update_single_holding_pl(db: AsyncSession, user_id: int, symbol: str) -> Holding:
-    """
-    指定された単一銘柄の保有損益を再計算し、データベースを更新します。
+async def rebuild_position(
+    db: AsyncSession,
+    user_id: int,
+    symbol: str,
+    *,
+    fallback_to_external: bool = False,
+) -> Holding | None:
+    """単一銘柄の分割調整・時系列リプレイ・実現損益・保有情報を一括再構築する。
 
-    Args:
-        db (AsyncSession): 非同期データベースセッション
-        user_id (int): ユーザーID
-        symbol (str): 銘柄コード
-
-    Returns:
-        Holding: 更新された保有情報
+    売却数量不足の場合は DB を書き換える前に InsufficientHoldingQuantityError を送出する。
     """
-    # 保有情報を取得
+    await acquire_symbol_lock(db, user_id, symbol)
+
+    from .stock_split_service import StockSplitService
+
+    await StockSplitService(db).recalculate_adjusted_values(symbol, user_id)
+
+    transactions = await _fetch_symbol_transactions(db, user_id, symbol)
+
     holding_query = (
         select(Holding)
-        .options(selectinload(Holding.stock))
+        .options(
+            selectinload(Holding.stock).selectinload(Stock.jpx_detail),
+            selectinload(Holding.stock).selectinload(Stock.us_detail),
+        )
         .where(Holding.user_id == user_id, Holding.symbol == symbol)
     )
-    result = await db.execute(holding_query)
-    holding = result.scalar_one_or_none()
+    holding = (await db.execute(holding_query)).scalar_one_or_none()
 
-    if not holding:
-        logger.info("Holdingsが見つかりませんでした action=select user_id={} symbol={}", user_id, symbol)
+    if not transactions and holding is None:
         return None
-    logger.info("Holdingsを取得しました action=select user_id={} symbol={} found=true", user_id, symbol)
 
-    # 損益情報を更新（取引/配当登録経路。新規銘柄は同期で外部APIフォールバック）
-    result = await calculate_holding_pl(db, holding, fallback_to_external=True)
-    if result.updated:
+    # DB書き込み前にリプレイ検証を完了させる
+    replay = replay_symbol_transactions(transactions, symbol=symbol)
+
+    if holding is None:
+        stock_result = await db.execute(
+            select(Stock)
+            .options(selectinload(Stock.jpx_detail), selectinload(Stock.us_detail))
+            .where(Stock.symbol == symbol)
+        )
+        stock = stock_result.scalar_one_or_none()
+        if stock is None:
+            return None
+        holding = Holding(
+            user_id=user_id,
+            symbol=symbol,
+            quantity=replay.total.quantity,
+            average_cost=replay.total.average_cost,
+            total_cost=replay.total.total_cost,
+            realized_pl=replay.total.realized_pl,
+        )
+        holding.stock = stock
+        db.add(holding)
         await db.flush()
-        logger.info("Holdingsを更新しました action=update user_id={} symbol={}", user_id, symbol)
-    else:
-        logger.info("Holdingsを更新できませんでした action=update user_id={} symbol={}", user_id, symbol)
 
+    await calculate_holding_pl(
+        db,
+        holding,
+        fallback_to_external=fallback_to_external,
+        transactions=transactions,
+        replay=replay,
+    )
+    await db.flush()
+    _attach_stock_metadata(holding)
     await enrich_holdings_with_account_holdings(db, user_id, [holding])
     return holding
 
@@ -391,18 +327,7 @@ async def update_single_holding_pl(db: AsyncSession, user_id: int, symbol: str) 
 async def update_holding_note(
     db: AsyncSession, user_id: int, symbol: str, note: str | None
 ) -> Holding | None:
-    """
-    指定された銘柄のメモ（投資意図）を更新します。
-
-    Args:
-        db (AsyncSession): 非同期データベースセッション
-        user_id (int): ユーザーID
-        symbol (str): 銘柄コード
-        note (Optional[str]): メモ本文。Noneでクリア
-
-    Returns:
-        Optional[Holding]: 更新後の保有情報。未保有銘柄の場合はNone
-    """
+    """指定された銘柄のメモ（投資意図）を更新します。"""
     holdings = await list_holdings(db, user_id, symbol)
     if not holdings:
         logger.info("Holdingsが見つかりませんでした action=select user_id={} symbol={}", user_id, symbol)
@@ -420,34 +345,30 @@ async def update_all_holdings_pl(
     user_id: int,
     holdings: list[Holding] | None = None,
 ) -> tuple[list[Holding], list[str]]:
-    """
-    ユーザーの保有する全銘柄の損益を一括更新します。
-
-    Args:
-        db (AsyncSession): 非同期データベースセッション
-        user_id (int): ユーザーID
-        holdings: 事前に取得済みの保有銘柄一覧。Noneなら自前で list_holdings を実行。
-            渡す場合は list_holdings 経由で stock を eager load 済みのものを渡すこと。
-
-    Returns:
-        tuple[List[Holding], List[str]]:
-            - 更新された保有情報のリスト
-            - 価格取得に失敗した銘柄シンボルのリスト（ユーザ内ユニーク）
-    """
+    """ユーザーの保有する全銘柄の損益を一括更新します。"""
     if holdings is None:
         holdings = await list_holdings(db, user_id)
-    updated_holdings = []
+    updated_holdings: list[Holding] = []
     failed_symbols: set[str] = set()
 
-    # 各銘柄を更新
     for holding in holdings:
-        result = await calculate_holding_pl(db, holding)
+        try:
+            result = await calculate_holding_pl(db, holding)
+        except InsufficientHoldingQuantityError as e:
+            logger.error(
+                "保有数量不整合のため更新をスキップします action=bulk_update user_id={} symbol={} error={}",
+                user_id,
+                holding.symbol,
+                str(e),
+            )
+            failed_symbols.add(holding.symbol)
+            continue
+
         if result.updated:
             updated_holdings.append(holding)
         if result.price_fetch_failed:
             failed_symbols.add(holding.symbol)
 
-    # 一括でフラッシュ
     await db.flush()
 
     logger.info(
@@ -462,12 +383,7 @@ async def update_all_holdings_pl(
 
 
 def _derive_country_and_sector(stock: Stock) -> tuple[str | None, str | None]:
-    """Stock から国 (JP/US/OTHER) とセクター名を導出する。
-
-    - 投信 (security_type=="FUND") は国際分散のため "OTHER" に集約
-    - JPY 建ては "JP"、USD 建ては "US"、その他は "OTHER"
-    - セクター名は JPX 17 業種または GICS セクター。詳細レコードが無い場合は None
-    """
+    """Stock から国 (JP/US/OTHER) とセクター名を導出する。"""
     if stock.security_type == "FUND":
         country: str | None = "OTHER"
     elif stock.currency == "JPY":
@@ -485,9 +401,22 @@ def _derive_country_and_sector(stock: Stock) -> tuple[str | None, str | None]:
     return country, sector_name
 
 
+def _attach_stock_metadata(holding: Holding) -> None:
+    """Holding ORM にレスポンス・サマリー集計用の Stock メタデータを付与する。"""
+    holding.stock_name = holding.stock.name
+    holding.market = holding.stock.market
+    holding.security_type = holding.stock.security_type
+    holding.currency = holding.stock.currency
+    holding.country, holding.sector_name = _derive_country_and_sector(holding.stock)
+
+
 async def _get_account_holdings_by_symbol(
-    db: AsyncSession, user_id: int, symbols: list[str]
-) -> dict[str, list[dict[str, float | str]]]:
+    db: AsyncSession,
+    user_id: int,
+    symbols: list[str],
+    *,
+    account_id: int | None = None,
+) -> dict[str, list[dict[str, float | int | str]]]:
     if not symbols:
         return {}
 
@@ -499,30 +428,87 @@ async def _get_account_holdings_by_symbol(
     query = (
         select(
             models.Transaction.symbol,
+            models.Transaction.account_id,
+            models.Account.name.label("account_name"),
             models.Transaction.account_type,
             func.sum(signed_quantity).label("quantity"),
         )
+        .join(models.Account, models.Transaction.account_id == models.Account.account_id)
         .where(
             models.Transaction.user_id == user_id,
             models.Transaction.symbol.in_(symbols),
         )
-        .group_by(models.Transaction.symbol, models.Transaction.account_type)
+    )
+    if account_id is not None:
+        query = query.where(models.Transaction.account_id == account_id)
+    query = query.group_by(
+        models.Transaction.symbol,
+        models.Transaction.account_id,
+        models.Account.name,
+        models.Transaction.account_type,
     )
     result = await db.execute(query)
 
-    account_holdings_by_symbol: dict[str, list[dict[str, float | str]]] = {}
+    # (symbol, account_id) ごとに全区分の純残高をまとめ、口座実残高と整合させる
+    # 旧NISA・ジュニアNISA→特定口座への自動払出による区分跨ぎ売却で生じた負数分は、
+    # 払出元になりやすい旧NISA・ジュニアNISA優先で差し引き、内訳合計 == 口座純保有数を保証する。
+    rollover_priority = [
+        AccountType.OLD_NISA.value,
+        AccountType.JUNIOR_NISA.value,
+        AccountType.SPECIFIC.value,
+        AccountType.NISA_GROWTH.value,
+        AccountType.NISA_TSUMITATE.value,
+    ]
+    rollover_rank = {acc_type: idx for idx, acc_type in enumerate(rollover_priority)}
+
+    grouped: dict[tuple[str, int, str], list[tuple[str, float]]] = {}
     for row in result:
-        account_quantity = float(row.quantity or 0)
-        if account_quantity <= 0:
-            continue
-        account_holdings_by_symbol.setdefault(row.symbol, []).append(
-            {"account_type": row.account_type, "quantity": account_quantity}
+        grouped.setdefault((row.symbol, int(row.account_id), str(row.account_name)), []).append(
+            (str(row.account_type), float(row.quantity or 0.0))
         )
+
+    account_holdings_by_symbol: dict[str, list[dict[str, float | int | str]]] = {}
+    for (sym, acc_id, acc_name), type_rows in grouped.items():
+        net_qty = sum(qty for _, qty in type_rows)
+        if net_qty <= QUANTITY_EPSILON:
+            continue
+
+        deficit = sum(-qty for _, qty in type_rows if qty < 0)
+        positives = [
+            [acc_type, qty]
+            for acc_type, qty in sorted(type_rows, key=lambda pair: rollover_rank.get(pair[0], 999))
+            if qty > QUANTITY_EPSILON
+        ]
+        if deficit > QUANTITY_EPSILON:
+            remaining_deficit = deficit
+            for entry in positives:
+                if remaining_deficit <= QUANTITY_EPSILON:
+                    break
+                deduct = min(entry[1], remaining_deficit)
+                entry[1] -= deduct
+                remaining_deficit -= deduct
+
+        for acc_type, qty in positives:
+            if qty <= QUANTITY_EPSILON:
+                continue
+            account_holdings_by_symbol.setdefault(sym, []).append(
+                {
+                    "account_id": acc_id,
+                    "account_name": acc_name,
+                    "account_type": acc_type,
+                    "quantity": qty,
+                }
+            )
 
     account_type_order = [account_type.value for account_type in AccountType]
     order_by_account_type = {account_type: index for index, account_type in enumerate(account_type_order)}
     for account_holdings in account_holdings_by_symbol.values():
-        account_holdings.sort(key=lambda item: order_by_account_type.get(str(item["account_type"]), 999))
+        account_holdings.sort(
+            key=lambda item: (
+                int(item["account_id"]),
+                order_by_account_type.get(str(item["account_type"]), 999),
+            )
+        )
     return account_holdings_by_symbol
 
 
@@ -537,27 +523,176 @@ async def enrich_holdings_with_account_holdings(
     return holdings
 
 
+async def _build_account_holdings_view(
+    db: AsyncSession,
+    user_id: int,
+    account: models.Account,
+    symbol: str | None = None,
+    *,
+    active_only: bool = False,
+) -> list[schemas.Holding]:
+    """指定口座の保有銘柄一覧を取引リプレイ × 現在値キャッシュ + 口座別配当から組み立てる。"""
+    tx_query = (
+        select(models.Transaction)
+        .where(
+            models.Transaction.user_id == user_id,
+            models.Transaction.account_id == account.account_id,
+        )
+        .order_by(models.Transaction.transaction_date.asc(), models.Transaction.transaction_id.asc())
+    )
+    if symbol:
+        tx_query = tx_query.where(models.Transaction.symbol == symbol)
+    txs = list((await db.execute(tx_query)).scalars().all())
+
+    div_query = (
+        select(
+            models.Dividend.symbol,
+            func.sum(
+                models.Dividend.total_amount
+                - func.coalesce(models.Dividend.tax, 0)
+                - func.coalesce(models.Dividend.fee, 0)
+            ).label("total_dividend"),
+        )
+        .where(
+            models.Dividend.user_id == user_id,
+            models.Dividend.account_id == account.account_id,
+        )
+        .group_by(models.Dividend.symbol)
+    )
+    if symbol:
+        div_query = div_query.where(models.Dividend.symbol == symbol)
+    div_by_symbol = {row.symbol: float(row.total_dividend or 0.0) for row in await db.execute(div_query)}
+
+    txs_by_symbol: dict[str, list[models.Transaction]] = {}
+    for tx in txs:
+        txs_by_symbol.setdefault(tx.symbol, []).append(tx)
+
+    symbols = sorted(set(txs_by_symbol.keys()) | set(div_by_symbol.keys()))
+    if not symbols:
+        return []
+
+    holdings_query = (
+        select(Holding)
+        .options(
+            selectinload(Holding.stock).selectinload(Stock.jpx_detail),
+            selectinload(Holding.stock).selectinload(Stock.us_detail),
+        )
+        .where(Holding.user_id == user_id, Holding.symbol.in_(symbols))
+    )
+    base_holdings = {h.symbol: h for h in (await db.execute(holdings_query)).scalars().all()}
+    account_holdings_by_symbol = await _get_account_holdings_by_symbol(
+        db, user_id, symbols, account_id=account.account_id
+    )
+    views: list[schemas.Holding] = []
+
+    for sym in symbols:
+        base = base_holdings.get(sym)
+        if base is None or base.stock is None:
+            continue
+
+        sym_txs = txs_by_symbol.get(sym, [])
+        replay = replay_symbol_transactions(sym_txs, symbol=sym)
+        pos = replay.total
+        if active_only and pos.quantity <= QUANTITY_EPSILON:
+            continue
+
+        total_dividend = div_by_symbol.get(sym, 0.0)
+        current_price = base.current_price
+        current_price_usd = base.current_price_usd
+
+        if current_price is not None:
+            metrics = _compute_pl_metrics(
+                current_price=current_price,
+                current_price_usd=current_price_usd,
+                quantity=pos.quantity,
+                total_cost=pos.total_cost,
+                realized_pl=pos.realized_pl,
+                total_dividend=total_dividend,
+            )
+            market_value: float | None = metrics.market_value
+            market_value_usd: float | None = metrics.market_value_usd
+            unrealized_pl: float | None = metrics.unrealized_pl
+            unrealized_pl_percentage: float | None = metrics.unrealized_pl_percentage
+            total_pl: float | None = metrics.total_pl
+            total_pl_percentage: float | None = metrics.total_pl_percentage
+        else:
+            market_value = None
+            market_value_usd = None
+            unrealized_pl = None
+            unrealized_pl_percentage = None
+            total_pl = None
+            total_pl_percentage = None
+
+        country, sector_name = _derive_country_and_sector(base.stock)
+        account_breakdown = [
+            schemas.AccountHolding(
+                account_id=int(item["account_id"]),
+                account_name=str(item["account_name"]),
+                account_type=AccountType(str(item["account_type"])),
+                quantity=float(item["quantity"]),
+            )
+            for item in account_holdings_by_symbol.get(sym, [])
+        ]
+
+        views.append(
+            schemas.Holding(
+                user_id=user_id,
+                symbol=sym,
+                quantity=pos.quantity,
+                average_cost=pos.average_cost,
+                total_cost=pos.total_cost,
+                current_price=current_price,
+                current_price_usd=current_price_usd,
+                market_value=market_value,
+                market_value_usd=market_value_usd,
+                realized_pl=pos.realized_pl,
+                total_dividend=total_dividend,
+                unrealized_pl=unrealized_pl,
+                unrealized_pl_percentage=unrealized_pl_percentage,
+                total_pl=total_pl,
+                total_pl_percentage=total_pl_percentage,
+                note=base.note,
+                last_updated=base.last_updated,
+                stock_name=base.stock.name,
+                market=base.stock.market,
+                security_type=base.stock.security_type,
+                currency=base.stock.currency,
+                country=country,
+                sector_name=sector_name,
+                account_holdings=account_breakdown,
+            )
+        )
+
+    return views
+
+
 async def list_holdings(
     db: AsyncSession,
     user_id: int,
     symbol: str | None = None,
+    account_id: int | None = None,
     *,
     active_only: bool = False,
-) -> list[Holding]:
-    """
-    ユーザーの保有銘柄一覧を銘柄名、証券種別、通貨、国、セクターと共に取得します。
-    symbolが指定された場合は、その銘柄の情報のみを返します。
-    active_onlyがTrueの場合は、数量が正の現在保有中の銘柄だけを返します。
+) -> list[Holding] | list[schemas.Holding]:
+    """ユーザーの保有銘柄一覧を取得します。
 
-    Args:
-        db (AsyncSession): 非同期データベースセッション
-        user_id (int): ユーザーID
-        symbol (str, optional): 銘柄コード。指定された場合はその銘柄の情報のみを返します。
-        active_only: 数量が正の銘柄だけに限定するか。
-
-    Returns:
-        List[Holding]: 銘柄名、証券種別、通貨、国、セクター名を含む保有銘柄情報のリスト
+    account_id が未指定の場合は holdings テーブルの全口座合算を返し、
+    account_id が指定された場合は該当口座の取引リプレイ × 現在値から組み立てたビューを返します。
     """
+    if account_id is not None:
+        account = await ensure_account_exists(db, user_id, account_id)
+        views = await _build_account_holdings_view(
+            db, user_id, account, symbol=symbol, active_only=active_only
+        )
+        logger.info(
+            "口座別Holdingsを取得しました action=select user_id={} account_id={} symbol={} count={}",
+            user_id,
+            account_id,
+            symbol,
+            len(views),
+        )
+        return views
+
     query = (
         select(Holding)
         .options(
@@ -567,20 +702,16 @@ async def list_holdings(
         .where(Holding.user_id == user_id)
     )
 
-    # symbolが指定された場合は、条件を追加
     if symbol:
         query = query.where(Holding.symbol == symbol)
     if active_only:
         query = query.where(Holding.quantity > 0)
 
     result = await db.execute(query)
-    holdings = result.scalars().all()
+    holdings = list(result.scalars().all())
     for holding in holdings:
-        holding.stock_name = holding.stock.name
-        holding.security_type = holding.stock.security_type
-        holding.currency = holding.stock.currency
-        holding.country, holding.sector_name = _derive_country_and_sector(holding.stock)
-    await enrich_holdings_with_account_holdings(db, user_id, list(holdings))
+        _attach_stock_metadata(holding)
+    await enrich_holdings_with_account_holdings(db, user_id, holdings)
     logger.info(
         "Holdingsを取得しました action=select user_id={} symbol={} count={}",
         user_id,

@@ -72,6 +72,7 @@ class TestSchemaJSTSerialization:
         transaction = Transaction(
             transaction_id=1,
             user_id=1,
+            account_id=1,
             symbol="8058",
             transaction_type="buy",
             quantity=100,
@@ -94,6 +95,7 @@ class TestSchemaJSTSerialization:
         dividend = Dividend(
             dividend_id=1,
             user_id=1,
+            account_id=1,
             symbol="8058",
             payment_date=utc_dt,
             shares_owned=100,
@@ -115,6 +117,7 @@ class TestSchemaJSTValidation:
         """TransactionCreateがnaive datetimeをJSTとして解釈すること"""
         transaction = TransactionCreate(
             symbol="8058",
+            account_id=1,
             transaction_type="buy",
             quantity=100,
             price=3000,
@@ -132,6 +135,7 @@ class TestSchemaJSTValidation:
         """DividendBaseがnaive datetimeをJSTとして解釈すること"""
         dividend = DividendBase(
             symbol="8058",
+            account_id=1,
             payment_date=datetime(2024, 3, 15, 0, 0, 0),  # naive datetime
             shares_owned=100,
             total_amount=25000,

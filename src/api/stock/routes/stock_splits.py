@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .. import schemas
 from ..auth import get_current_user, get_db_for_user
 from ..models import User
+from ..services import holding_service
 from ..services.stock_split_service import StockSplitService
 
 router = APIRouter()
@@ -95,5 +96,4 @@ async def recalculate_adjusted_values(
         current_user: 認証済みユーザー
         db: データベースセッション
     """
-    service = StockSplitService(db)
-    await service.recalculate_adjusted_values(symbol, current_user.user_id)
+    await holding_service.rebuild_position(db, current_user.user_id, symbol, fallback_to_external=False)

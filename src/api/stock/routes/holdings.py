@@ -26,7 +26,9 @@ async def recalculate_holding_pl(
     Returns:
         Holding: 更新された保有情報
     """
-    holding = await holding_service.update_single_holding_pl(db, current_user.user_id, symbol)
+    holding = await holding_service.rebuild_position(
+        db, current_user.user_id, symbol, fallback_to_external=True
+    )
     if not holding:
         raise HTTPException(status_code=404, detail=f"Symbol {symbol} not found in user's holdings")
     return holding
@@ -60,13 +62,15 @@ async def list_holdings(
     current_user: Annotated[User, Depends(get_current_user)],
     db: AsyncSession = Depends(get_db_for_user),
     symbol: str | None = Query(None, description="フィルタリングする銘柄コード"),
+    account_id: int | None = Query(None, description="フィルタリングする口座ID（未指定時は全口座合算）"),
 ):
     """
     ユーザーの保有銘柄一覧を取得する
     - symbol: 特定の銘柄コードでフィルタリングする場合に指定（オプション）
+    - account_id: 特定の口座でフィルタリングする場合に指定（未指定時は全口座合算）
     - 成功時: 保有銘柄情報のリストを返却
     """
-    return await holding_service.list_holdings(db, current_user.user_id, symbol)
+    return await holding_service.list_holdings(db, current_user.user_id, symbol, account_id=account_id)
 
 
 @router.post("/recalculate-all", response_model=list[Holding])

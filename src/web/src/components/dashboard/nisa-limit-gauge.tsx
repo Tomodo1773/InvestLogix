@@ -1,51 +1,23 @@
 import { useMemo } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
-import type { MonthlySummaryItem } from "@/lib/api/types"
+import type { AccountNisaSummary } from "@/lib/api/types"
+import { formatNisaType } from "@/lib/format"
 
 interface NisaLimitGaugeProps {
-  data: MonthlySummaryItem[] | undefined
+  summaries: AccountNisaSummary[] | undefined
+  selectedAccountId?: number | null
   isLoading: boolean
 }
 
-const NISA_LIMITS = {
-  NISAGrowth: 2_400_000, // 成長投資枠: 240万円
-  NISAAccumulation: 1_200_000, // つみたて投資枠: 120万円
-}
-
-const ACCOUNT_LABELS = {
-  NISAGrowth: "成長投資枠",
-  NISAAccumulation: "つみたて投資枠",
-}
-
-export function NisaLimitGauge({ data, isLoading }: NisaLimitGaugeProps) {
-  const yearlyTotals = useMemo(() => {
-    if (!data || data.length === 0) {
-      return {
-        NISAGrowth: 0,
-        NISAAccumulation: 0,
-      }
+export function NisaLimitGauge({ summaries, selectedAccountId = null, isLoading }: NisaLimitGaugeProps) {
+  const visibleSummaries = useMemo(() => {
+    if (!summaries || summaries.length === 0) return []
+    if (selectedAccountId !== null) {
+      return summaries.filter((item) => item.account_id === selectedAccountId)
     }
-
-    const currentYear = new Date().getFullYear()
-    const currentYearData = data.filter((item) => item.year === currentYear)
-
-    const totals = {
-      NISAGrowth: 0,
-      NISAAccumulation: 0,
-    }
-
-    for (const item of currentYearData) {
-      if (item.total_purchase.NISAGrowth) {
-        totals.NISAGrowth += item.total_purchase.NISAGrowth
-      }
-      if (item.total_purchase.NISAAccumulation) {
-        totals.NISAAccumulation += item.total_purchase.NISAAccumulation
-      }
-    }
-
-    return totals
-  }, [data])
+    return summaries
+  }, [summaries, selectedAccountId])
 
   if (isLoading) {
     return (
@@ -60,24 +32,44 @@ export function NisaLimitGauge({ data, isLoading }: NisaLimitGaugeProps) {
     )
   }
 
+  const displayYear = visibleSummaries[0]?.year ?? new Date().getFullYear()
+
   return (
     <Card>
       <CardHeader>
-        <CardTitle>NISA投資枠</CardTitle>
+        <CardTitle>NISA投資枠（{displayYear}年・受渡日基準）</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-6">
-        <Progress
-          value={Math.round(yearlyTotals.NISAGrowth)}
-          max={NISA_LIMITS.NISAGrowth}
-          label={ACCOUNT_LABELS.NISAGrowth}
-          colorClass="bg-green-600"
-        />
-        <Progress
-          value={Math.round(yearlyTotals.NISAAccumulation)}
-          max={NISA_LIMITS.NISAAccumulation}
-          label={ACCOUNT_LABELS.NISAAccumulation}
-          colorClass="bg-teal-600"
-        />
+      <CardContent>
+        {visibleSummaries.length === 0 ? (
+          <p className="text-sm text-muted-foreground">表示できる口座がありません</p>
+        ) : (
+          <div className="space-y-6">
+            {visibleSummaries.map((item) => (
+              <div key={item.account_id} className="space-y-4 border-b pb-5 last:border-b-0 last:pb-0">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold">{item.account_name}</h3>
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                    {formatNisaType(item.nisa_type)}
+                  </span>
+                </div>
+                {item.growth_limit > 0 ? (
+                  <Progress
+                    value={Math.round(item.growth_used)}
+                    max={Math.round(item.growth_limit)}
+                    label="成長投資枠"
+                    colorClass="bg-green-600"
+                  />
+                ) : null}
+                <Progress
+                  value={Math.round(item.accumulation_used)}
+                  max={Math.round(item.accumulation_limit)}
+                  label={item.nisa_type === "minor" ? "こどもNISA つみたて投資枠" : "つみたて投資枠"}
+                  colorClass="bg-teal-600"
+                />
+              </div>
+            ))}
+          </div>
+        )}
       </CardContent>
     </Card>
   )

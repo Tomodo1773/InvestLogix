@@ -28,6 +28,7 @@ export function HoldingDividendsSection({ dividends, isLoading }: HoldingDividen
               <TableHeader>
                 <TableRow>
                   <TableHead>支払日</TableHead>
+                  <TableHead>口座</TableHead>
                   <TableHead className="text-right">保有株数</TableHead>
                   <TableHead className="text-right">配当金額</TableHead>
                   <TableHead className="text-right">税金</TableHead>
@@ -39,6 +40,7 @@ export function HoldingDividendsSection({ dividends, isLoading }: HoldingDividen
                   dividends.map((dividend) => (
                     <TableRow key={dividend.dividend_id}>
                       <TableCell>{formatDate(dividend.payment_date)}</TableCell>
+                      <TableCell>{dividend.account_name ?? "-"}</TableCell>
                       <TableCell className="text-right">{dividend.shares_owned.toLocaleString()}株</TableCell>
                       <TableCell className="text-right">{formatCurrency(dividend.total_amount)}</TableCell>
                       <TableCell className="text-right">
@@ -51,7 +53,7 @@ export function HoldingDividendsSection({ dividends, isLoading }: HoldingDividen
                   ))
                 ) : (
                   <TableRow>
-                    <TableCell colSpan={5} className="text-center text-muted-foreground">
+                    <TableCell colSpan={6} className="text-center text-muted-foreground">
                       配当金履歴がありません
                     </TableCell>
                   </TableRow>

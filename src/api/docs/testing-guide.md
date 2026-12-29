@@ -9,7 +9,7 @@ AI がテストコードを実装するときに読む最小限のガイド。�
 - 実行は api-test-runner サブエージェント推奨（直接実行する場合は `src/api` で `uv run pytest`）
 
 - DBは `alembic upgrade head` で作る。モデルだけを変えてマイグレーションを作らないと、全テストが失敗する
-- 通常のテストは管理ロールで接続し、RLSを迂回する（`user_id` の絞り込み漏れをRLSに隠させないため）。RLSを確かめるときだけ `rls_engine` を使う
+- 通常のテストは管理ロールで接続し、RLSを迂回する（`user_id` の絞り込み漏れをRLSに隠させないため）。RLSを確かめるときだけ `rls_engine` を使う。本番のアプリと同じ `investlogix_app` でつながる
 - `tests/integration/` は、ジョブを本番と同じコマンドで子プロセスとして動かし、保存と通知の内容を確かめる。外部APIは `local/fakes.py` が代替する
 
 ## テストの書き方

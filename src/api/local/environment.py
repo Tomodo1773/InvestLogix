@@ -11,19 +11,29 @@ import psycopg
 from sqlalchemy.engine import URL, make_url
 
 API_ROOT = Path(__file__).resolve().parents[1]
-APP_ROLE = "app"
+# 本番と同じ役割分担。所有者（本番はpostgres）がマイグレーションを行い、アプリは RLS を迂回できないロールでつなぐ
+OWNER_ROLE = "owner"
+APP_ROLE = "investlogix_app"
 LOCAL_EMAIL = "local@example.com"
 API_KEYS = ("JQUANTS_API_KEY", "ALPHAVANTAGE_API_KEY", "TIINGO_API_KEY", "OPENAI_API_KEY", "SLACK_BOT_TOKEN")
 
 
-def create_app_role(admin_url: str) -> None:
-    """RLSを迂回できないロールを作る。"""
+def create_owner_role(admin_url: str) -> None:
+    """Supabaseの postgres と同じ権限のロールを作る。"""
     with psycopg.connect(admin_url, autocommit=True) as conn:
-        conn.execute(f"CREATE ROLE {APP_ROLE} LOGIN PASSWORD '{APP_ROLE}' NOSUPERUSER NOBYPASSRLS")
+        conn.execute(
+            f"CREATE ROLE {OWNER_ROLE} LOGIN PASSWORD '{OWNER_ROLE}' NOSUPERUSER CREATEDB CREATEROLE BYPASSRLS"
+        )
 
 
-def as_app_role(url: str, database: str) -> URL:
-    return make_url(url).set(username=APP_ROLE, password=APP_ROLE, database=database)
+def allow_app_login(admin_url: str) -> None:
+    """マイグレーションが作ったアプリ用ロールに、ログインを許可する。本番では手で行う作業。"""
+    with psycopg.connect(admin_url, autocommit=True) as conn:
+        conn.execute(f"ALTER ROLE {APP_ROLE} LOGIN PASSWORD '{APP_ROLE}'")
+
+
+def as_role(url: str, role: str, database: str) -> URL:
+    return make_url(url).set(username=role, password=role, database=database)
 
 
 def child_environment(database_url: URL, outbox: Path) -> dict[str, str]:

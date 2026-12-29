@@ -8,7 +8,7 @@ data "google_secret_manager_secret" "all" {
 
 # Cloud Run Service ランタイム SA に対し、Service が参照する全シークレットの読取権限を付与
 resource "google_secret_manager_secret_iam_member" "api_runtime" {
-  for_each = toset(local.service_secrets)
+  for_each = setunion(local.service_secrets, local.db_password_secrets)
 
   project   = data.google_secret_manager_secret.all[each.value].project
   secret_id = data.google_secret_manager_secret.all[each.value].secret_id
@@ -18,7 +18,7 @@ resource "google_secret_manager_secret_iam_member" "api_runtime" {
 
 # MCPランタイムには参照ツールに必要なシークレット（DB接続と株価取得元のキー）だけを許可する。
 resource "google_secret_manager_secret_iam_member" "mcp_runtime" {
-  for_each = toset(local.mcp_secrets)
+  for_each = setunion(local.mcp_secrets, local.db_password_secrets)
 
   project   = data.google_secret_manager_secret.all[each.value].project
   secret_id = data.google_secret_manager_secret.all[each.value].secret_id
@@ -28,7 +28,7 @@ resource "google_secret_manager_secret_iam_member" "mcp_runtime" {
 
 # Cloud Run Jobs ランタイム SA に対し、Jobs が参照する全シークレットの読取権限を付与
 resource "google_secret_manager_secret_iam_member" "jobs_runtime" {
-  for_each = toset(local.jobs_secrets)
+  for_each = setunion(local.jobs_secrets, local.db_password_secrets)
 
   project   = data.google_secret_manager_secret.all[each.value].project
   secret_id = data.google_secret_manager_secret.all[each.value].secret_id

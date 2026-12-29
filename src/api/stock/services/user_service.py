@@ -1,8 +1,9 @@
 from loguru import logger
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..cloudflare_access import AccessIdentity
+from ..database import set_rls_user_id
 from ..models import Account, User, get_jst_now
 from ..schemas import NisaType, UserBase
 from .account_service import DEFAULT_ACCOUNT_NAME
@@ -53,12 +54,8 @@ class UserService:
         self.db.add(db_user)
         await self.db.flush()
 
-        # FORCE RLS 下で新規ユーザーのデフォルト口座を作成するため、
-        # このトランザクション内のみ（is_local=true）対象ユーザーへRLSコンテキストを切り替える。
-        await self.db.execute(
-            text("SELECT set_config('app.current_user_id', :uid, true)"),
-            {"uid": str(db_user.user_id)},
-        )
+        # RLSが効く接続で新規ユーザーのデフォルト口座を作成するため、対象ユーザーへ切り替える
+        await set_rls_user_id(self.db, db_user.user_id)
         default_account = Account(
             user_id=db_user.user_id,
             name=DEFAULT_ACCOUNT_NAME,

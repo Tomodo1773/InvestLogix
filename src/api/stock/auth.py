@@ -85,7 +85,7 @@ async def get_admin_user(current_user: User = Depends(get_current_user)) -> User
 async def get_db_for_user(context: UserContext = Depends(get_user_context)) -> AsyncSession:
     """
     RLS用のuser_idを設定したデータベースセッションを返す依存性注入
-    - 認証済みユーザーのuser_idをPostgreSQLセッション変数に設定する
+    - 認証済みユーザーのuser_idを、トランザクションの間だけ有効な設定として渡す
     - 使用例: db: AsyncSession = Depends(get_db_for_user)
     """
     return context.db

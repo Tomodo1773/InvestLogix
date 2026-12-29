@@ -245,6 +245,8 @@ sfw uv run alembic downgrade -1
 - 未認証は401、Access認証済みだがアプリ未登録は403
 - Swagger UI (`/docs`) が使えるのはローカルのみ。サイト側はWorkerが `/api/*` と `/mcp` しか通さず、`*.run.app` 側はAccessのヘッダーが付かない
 - `is_admin`、データ所有権、PostgreSQL RLS はアプリ側の責務。Accessのメールアドレスやグループを検証なしに権限へ変換しない
+- API・MCP・ジョブは、RLSを迂回できない `investlogix_app` でDBにつなぐ。マイグレーションだけは所有者の `postgres` で行う。テーブルを足すときは、同じマイグレーションでRLS・ポリシー・`investlogix_app` への権限も設定する（`docs/adr/0006-app-database-role.md`）
+- `set_rls_user_id` の設定はトランザクションの間だけ有効。commit後に利用者のデータを読み書きするなら呼び直す
 - 定期ジョブはGoogle Cloud Run JobsでDB直結のため、HTTP経由のAPI認証経路は持たない
 - MCPは公式Python SDKのStreamable HTTPを使い、APIとは別のCloud Runサービスで動かす。公開ツールは参照系から始める
 

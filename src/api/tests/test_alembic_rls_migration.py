@@ -14,12 +14,13 @@ import pytest
 from alembic.config import Config
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.exc import IntegrityError, ProgrammingError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 
 from alembic import command
+from local.environment import APP_ROLE
 from stock.database import set_rls_user_id, settings
 from stock.schemas import UserBase
 from stock.services.user_service import UserService
@@ -177,21 +178,61 @@ async def test_alembic_migration_and_force_rls_with_non_superuser(
         await asyncio.to_thread(_cleanup)
 
 
-def test_every_user_table_forces_rls(db_url: str):
-    """user_id を持つテーブルを足したとき、RLSの設定漏れに気づけること
-
-    users は認証前に読むため対象外。
-    """
+def test_every_table_is_protected_and_usable_by_app(db_url: str):
+    """テーブルを足したとき、RLSとアプリ用ロールの設定漏れに気づけること"""
     with psycopg.connect(make_url(db_url).set(drivername="postgresql").render_as_string(False)) as conn:
-        rows = conn.execute(
+        misconfigured_tables = conn.execute(
             """
-            SELECT c.relname,
-                   c.relrowsecurity AND c.relforcerowsecurity
-                   AND EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid)
-            FROM pg_class c
-            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'user_id' AND NOT a.attisdropped
-            WHERE c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace AND c.relname <> 'users'
+            SELECT relname FROM pg_class c
+            WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace AND relname <> 'alembic_version'
+              AND NOT (
+                  relrowsecurity
+                  AND has_table_privilege(%(role)s, oid, 'SELECT')
+                  AND has_table_privilege(%(role)s, oid, 'INSERT')
+                  AND EXISTS (SELECT 1 FROM pg_policy WHERE polrelid = c.oid)
+              )
+            """,
+            {"role": APP_ROLE},
+        ).fetchall()
+        unusable_sequences = conn.execute(
+            """
+            SELECT sequencename FROM pg_sequences
+            WHERE NOT has_sequence_privilege(%s, format('%%I.%%I', schemaname, sequencename), 'USAGE')
+            """,
+            (APP_ROLE,),
+        ).fetchall()
+        open_policies = conn.execute(
+            """
+            SELECT DISTINCT tablename, roles::text[] FROM pg_policies
+            WHERE coalesce(qual, '') NOT LIKE '%app.current_user_id%'
+            ORDER BY tablename
             """
         ).fetchall()
-    assert len(rows) >= 6
-    assert [name for name, protected in rows if not protected] == []
+
+    assert misconfigured_tables == []
+    assert unusable_sequences == []
+    # 利用者で絞らないポリシーは、共有テーブルとusersだけ。アプリ用ロールに限らないと、SupabaseのData APIに公開される
+    shared = ["price_history", "stock_jpx_details", "stock_us_details", "stocks", "users"]
+    assert open_policies == [(table, [APP_ROLE]) for table in shared]
+
+
+@pytest.mark.asyncio
+async def test_app_role_is_limited_to_current_user(rls_engine: AsyncEngine):
+    """アプリの接続では、user_id で絞り忘れても他人の行に届かず、確定後は誰の行も見えないこと"""
+    session_factory = sessionmaker(rls_engine, class_=AsyncSession, expire_on_commit=False)
+    async with session_factory() as session:
+        for name in ("alice", "bob"):
+            await UserService(session).create_user(UserBase(username=name, email=f"{name}@example.com"))
+            await session.commit()
+
+        await set_rls_user_id(session, 1)
+        assert (await session.execute(text("UPDATE accounts SET name = 'x'"))).rowcount == 1
+        assert (await session.execute(text("UPDATE users SET slack_user_id = 'x'"))).rowcount == 1
+        with pytest.raises(ProgrammingError, match="permission denied"):
+            async with session.begin_nested():
+                await session.execute(text("UPDATE users SET is_admin = true"))
+        # CSV取込は失敗した行だけをSAVEPOINTで戻す。そのあとも利用者の設定が残ること
+        assert (await session.execute(text("SELECT user_id FROM accounts"))).scalars().all() == [1]
+        await session.commit()
+
+        assert (await session.execute(text("SELECT user_id FROM accounts"))).scalars().all() == []

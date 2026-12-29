@@ -13,10 +13,13 @@ locals {
     "update-and-notify" = "30 7 * * 6"
   }
 
+  # DB のパスワードは環境変数名とシークレット名が一致しないため、下の一覧とは別に扱う。
+  # 読み取り権限は、接続を postgres に戻せるよう DB_PASSWORD にも残している。戻す必要が無くなったら外す。
+  db_password_secrets = toset(["DB_PASSWORD", var.db_password_secret])
+
   # Service / Jobs 共通の Secret Manager シークレット名。
   # Service と Jobs で参照するシークレットは部分的に違うので、それぞれ定数化する。
   service_secrets = [
-    "DB_PASSWORD",
     "JQUANTS_API_KEY",
     "ALPHAVANTAGE_API_KEY",
     "TIINGO_API_KEY",
@@ -27,13 +30,11 @@ locals {
   # MCPは参照系ツールだけを提供する。get_price_historyが株価を外部APIから取得するため、
   # その取得元（日本株はJ-Quants、米国株はTiingo）のキーだけを渡す。
   mcp_secrets = [
-    "DB_PASSWORD",
     "JQUANTS_API_KEY",
     "TIINGO_API_KEY",
   ]
 
   jobs_secrets = [
-    "DB_PASSWORD",
     "SLACK_BOT_TOKEN",
     "JQUANTS_API_KEY",
     "ALPHAVANTAGE_API_KEY",
@@ -41,7 +42,7 @@ locals {
     "OPENAI_API_KEY",
   ]
 
-  all_secrets = toset(concat(local.service_secrets, local.mcp_secrets, local.jobs_secrets))
+  all_secrets = setunion(local.service_secrets, local.mcp_secrets, local.jobs_secrets, local.db_password_secrets)
 
   # CD 用リソースの ID。環境ごとに変える必要がないため variable ではなく local。
   artifact_registry_image_name = "investlogix/investlogix-api"

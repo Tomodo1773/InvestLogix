@@ -3,7 +3,12 @@
 from datetime import datetime
 
 import pytest
+from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.orm import sessionmaker
 
+from stock.models import Account
 from stock.services.dividend_csv_import_service import (
     ParsedDividend,
     detect_new_dividends,
@@ -138,3 +143,47 @@ class TestDetectNewDividends:
         new_dividends = detect_new_dividends(parsed, existing)
 
         assert len(new_dividends) == 0
+
+
+@pytest.mark.asyncio
+async def test_import_api_registers_to_selected_account_once(
+    client: AsyncClient, auth_user, default_account_id: int, setup_database: AsyncEngine
+):
+    """選んだ口座にだけ登録され、同じCSVを取り込み直しても増えないこと"""
+    async with sessionmaker(setup_database, class_=AsyncSession, expire_on_commit=False)() as session:
+        user_id = (await session.execute(select(Account.user_id))).scalar_one()
+        child = Account(user_id=user_id, name="長男", nisa_type="minor")
+        session.add(child)
+        await session.commit()
+        child_id = child.account_id
+
+    # 同日・同額の2件は、別々の入金として両方残す
+    csv = '''"受渡日","口座","商品","銘柄名","数量","受取額(税引後・円)"
+"2024/03/15","特定","株式","三菱商事 8058","100","2500"
+"2024/03/15","特定","株式","三菱商事 8058","100","2500"'''.encode()
+
+    async def preview(account_id: int) -> dict:
+        response = await client.post(
+            "/api/v1/dividends/import/preview",
+            files={"file": ("dividends.csv", csv)},
+            data={"account_id": str(account_id)},
+        )
+        assert response.status_code == 200
+        return response.json()
+
+    new_dividends = (await preview(child_id))["new_dividends"]
+    assert len(new_dividends) == 2
+
+    confirmed = await client.post(
+        "/api/v1/dividends/import/confirm",
+        json={
+            "account_id": child_id,
+            "dividends": [{k: v for k, v in item.items() if k != "name"} for item in new_dividends],
+        },
+    )
+    assert confirmed.json() == {"created_count": 2, "failed_count": 0, "errors": []}
+
+    registered = (await client.get("/api/v1/dividends/")).json()
+    assert [(d["account_id"], d["total_amount"]) for d in registered] == [(child_id, 2500), (child_id, 2500)]
+    assert (await preview(child_id))["new_dividends"] == []
+    assert len((await preview(default_account_id))["new_dividends"]) == 2

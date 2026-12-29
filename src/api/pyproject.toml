@@ -67,6 +67,8 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # naive datetimeを意図的に生成して変換結果を検証するテストがあるため
 "tests/**" = ["DTZ001", "DTZ011"]
+# 検証環境は子プロセスへ環境変数を渡す側で、設定値の読み込みではない
+"local/**" = ["DTZ011", "TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 # 設定値の読み込みはstock.databaseのSettingsに一本化する（Issue #437）。

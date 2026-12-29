@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: src/api
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.9.21"
+
+      - uses: socketdev/action@9ba0dc64cc8718a5e775c1cbcad779f4788bf6a6 # v1.4.0
+        with:
+          mode: firewall
+
+      # --locked で pyproject.toml と uv.lock の不整合を検出する。以降は --no-sync で再同期を防ぐ
+      - name: Install dependencies
+        run: sfw uv sync --locked
+
+      # ruffのバージョンはuv.lockを唯一の情報源とする（CI・pre-commit・ローカルで揃える）
+      - name: Lint and format
+        run: |
+          uv run --no-sync ruff check
+          uv run --no-sync ruff format --check --diff
+
+      - name: Unit and integration tests
+        run: uv run --no-sync pytest -n auto
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: src/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: src/web/package.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: "pnpm"
+          cache-dependency-path: "src/web/pnpm-lock.yaml"
+
+      - uses: socketdev/action@9ba0dc64cc8718a5e775c1cbcad779f4788bf6a6 # v1.4.0
+        with:
+          mode: firewall
+
+      - name: Install dependencies
+        run: sfw pnpm install --frozen-lockfile
+
+      - name: Lint, format, typecheck and knip
+        run: |
+          pnpm run ci
+          pnpm run typecheck
+          pnpm run knip
+
+      - name: Unit tests
+        run: pnpm test
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.9.21"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: src/web/package.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: "pnpm"
+          cache-dependency-path: "src/web/pnpm-lock.yaml"
+
+      - uses: socketdev/action@9ba0dc64cc8718a5e775c1cbcad779f4788bf6a6 # v1.4.0
+        with:
+          mode: firewall
+
+      - name: Install dependencies
+        run: |
+          (cd src/api && sfw uv sync --locked)
+          cd src/web
+          sfw pnpm install --frozen-lockfile
+          sfw pnpm exec playwright install chromium --only-shell
+
+      - name: Browser tests
+        working-directory: src/web
+        run: pnpm test:e2e
+
+      - name: Save failure screenshots and traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-results
+          path: src/web/test-results/
+          retention-days: 7
+
+  # 必須チェックに指定する名前。キャンセルやスキップも失敗にする
+  build:
+    needs: [api, web, e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ join(needs.*.result, ',') }}" = success,success,success

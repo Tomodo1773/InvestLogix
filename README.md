@@ -74,7 +74,9 @@ Cloud SchedulerがCloud Run Jobsを起動する。`recalc_holdings`は毎朝、�
 
 ### 開発とテスト
 
-リント・フォーマットはRuff（API）とBiome（Web）、テストはpytestとVitest。GitHub Actionsでリント、テスト、CodeQL解析を実行し、mainへのマージでCloudflare WorkersとCloud Runへ自動デプロイする。
+リント・フォーマットはRuff（API）とBiome（Web）、テストはpytest、Vitest、Playwright。GitHub Actionsでリント、テスト、CodeQL解析を実行し、mainへのマージでCloudflare WorkersとCloud Runへ自動デプロイする。
+
+外部APIの鍵が無くても、`src/api`で`uv run python -m local dev`を実行すれば、検証用のデータと代替応答で画面・API・MCPをまとめて起動できる（Dockerが必要）。設計は[ADR 0005](docs/adr/0005-offline-verification.md)に記録している。
 
 ### 依存関係の防御
 

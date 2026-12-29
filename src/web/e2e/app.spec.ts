@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
-import { expect, test } from "@playwright/test"
+import { AxeBuilder } from "@axe-core/playwright"
+import { expect, type Page, test } from "@playwright/test"
 
 const OUTBOX = "../api/.local/outbox.jsonl"
 
@@ -10,6 +11,19 @@ function blockedRequests() {
     .split("\n")
     .map((line) => JSON.parse(line))
     .filter((entry) => entry.blocked)
+}
+
+/** 読み上げに必要な名前などの不備と、横へのはみ出しを調べる */
+async function checkPage(page: Page, state: string) {
+  const { violations } = await new AxeBuilder({ page })
+    // 配色は全体の見直しになるため合否にしない。横スクロールの表は、Chromiumが自動でキーボード操作の対象にする
+    .disableRules(["color-contrast", "scrollable-region-focusable"])
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze()
+  const summary = violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))
+  expect.soft(summary, state).toEqual([])
+  const fits = await page.locator("html").evaluate((html) => html.scrollWidth <= html.clientWidth)
+  expect.soft(fits, `${state}: 横にはみ出している`).toBe(true)
 }
 
 test("CSVを選んだ口座に取り込み、読み直しても口座ごとに表示される", async ({ page }) => {
@@ -51,36 +65,43 @@ test("CSVを選んだ口座に取り込み、読み直しても口座ごとに�
   expect(blockedRequests()).toEqual([])
 })
 
-test("すべてのページがエラーなく開き、未知のURLはトップへ戻る", async ({ page }) => {
-  const problems: string[] = []
-  page.on("pageerror", (error) => problems.push(error.message))
-  page.on("response", (response) => {
-    if (response.status() >= 400) problems.push(`${response.status()} ${response.url()}`)
+for (const [device, width] of [
+  ["PC", 1280],
+  ["スマートフォン", 390],
+] as const) {
+  test(`すべてのページがエラーなく開き、未知のURLはトップへ戻る（${device}）`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    const problems: string[] = []
+    page.on("pageerror", (error) => problems.push(error.message))
+    page.on("response", (response) => {
+      if (response.status() >= 400) problems.push(`${response.status()} ${response.url()}`)
+    })
+
+    for (const [path, heading] of [
+      ["/", "ダッシュボード"],
+      ["/holdings", "保有状況"],
+      ["/holdings/8058", "検証銘柄8058"],
+      ["/portfolio-history", "資産推移"],
+      ["/transactions", "取引履歴"],
+      ["/transactions/import", "CSVインポート"],
+      ["/dividends", "配当金履歴"],
+      ["/stock-splits", "株式分割"],
+      ["/stocks", "銘柄マスター"],
+    ]) {
+      await page.goto(path)
+      await expect(page.getByRole("heading", { name: heading }).first()).toBeVisible()
+      await page.waitForLoadState("networkidle")
+      await checkPage(page, path)
+    }
+
+    await page.goto("/login")
+    await expect(page).toHaveURL("/")
+    await expect(page.getByRole("heading", { name: "ダッシュボード" })).toBeVisible()
+
+    expect(problems).toEqual([])
+    expect(blockedRequests()).toEqual([])
   })
-
-  for (const [path, heading] of [
-    ["/", "ダッシュボード"],
-    ["/holdings", "保有状況"],
-    ["/holdings/8058", "検証銘柄8058"],
-    ["/portfolio-history", "資産推移"],
-    ["/transactions", "取引履歴"],
-    ["/transactions/import", "CSVインポート"],
-    ["/dividends", "配当金履歴"],
-    ["/stock-splits", "株式分割"],
-    ["/stocks", "銘柄マスター"],
-  ]) {
-    await page.goto(path)
-    await expect(page.getByRole("heading", { name: heading }).first()).toBeVisible()
-    await page.waitForLoadState("networkidle")
-  }
-
-  await page.goto("/login")
-  await expect(page).toHaveURL("/")
-  await expect(page.getByRole("heading", { name: "ダッシュボード" })).toBeVisible()
-
-  expect(problems).toEqual([])
-  expect(blockedRequests()).toEqual([])
-})
+}
 
 test("WorkerがリダイレクトをまたいでPOSTを転送し、/mcpはMCPサーバーへ届ける", async ({ request }) => {
   // 末尾のスラッシュが無いとFastAPIが307を返す。本文を送り直せないと500になる（#434）

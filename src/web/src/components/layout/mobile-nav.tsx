@@ -9,7 +9,13 @@ export function MobileNav() {
 
   return (
     <>
-      <Button variant="ghost" size="icon" className="md:hidden" onClick={() => setOpen(true)}>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="md:hidden"
+        onClick={() => setOpen(true)}
+        aria-label="メニューを開く"
+      >
         <Menu className="h-5 w-5" />
       </Button>
 
@@ -31,7 +37,12 @@ export function MobileNav() {
                 <img src="/favicon-32x32.png" alt="InvestLogix" className="h-8 w-8 rounded-lg" />
                 <h1 className="text-xl font-bold text-[#2D9B81]">InvestLogix</h1>
               </div>
-              <Button variant="ghost" size="icon" onClick={() => setOpen(false)}>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setOpen(false)}
+                aria-label="メニューを閉じる"
+              >
                 <X className="h-5 w-5" />
               </Button>
             </div>

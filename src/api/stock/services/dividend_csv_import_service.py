@@ -6,6 +6,7 @@ SBI証券からエクスポートした配当金・分配金CSVをパースし�
 
 import io
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -151,10 +152,10 @@ def detect_new_dividends(
     Returns:
         list[ParsedDividend]: 新規配当金のリスト
     """
-    # 既存配当金をParsedDividendに変換してセット化
-    existing_set = set()
+    # 既存配当金をParsedDividendに変換してCounter化
+    existing_counter: Counter[ParsedDividend] = Counter()
     for div in existing_dividends:
-        existing_set.add(
+        existing_counter[
             ParsedDividend(
                 symbol=div.symbol,
                 name="",  # 名前は比較に使わない
@@ -162,15 +163,15 @@ def detect_new_dividends(
                 shares_owned=div.shares_owned,
                 total_amount=div.total_amount,
             )
-        )
+        ] += 1
 
     # 差分を計算
-    parsed_set = set(parsed_dividends)
-    diff_set = parsed_set - existing_set
+    parsed_counter = Counter(parsed_dividends)
+    diff_list = list((parsed_counter - existing_counter).elements())
 
     # UI側でのプレビュー順が毎回変わらないよう、日付等で順序を安定化
     new_dividends = sorted(
-        diff_set,
+        diff_list,
         key=lambda d: (d.payment_date, d.symbol),
     )
 

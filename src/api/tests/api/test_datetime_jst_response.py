@@ -8,17 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 
 @pytest.mark.asyncio
-async def test_transaction_response_datetime_is_jst(client: AsyncClient, db_session: AsyncSession, auth_user):
-    """取引APIのレスポンスの日時がJST ISO形式であること
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-    """
-    # 取引データを登録（naive datetimeで送信）
+async def test_transaction_response_datetime_is_jst(
+    client: AsyncClient, db_session: AsyncSession, auth_user, default_account_id
+):
     transaction_data = {
         "symbol": "8058",
+        "account_id": default_account_id,
         "transaction_type": "buy",
         "quantity": "10.0",
         "price": "3000.0",
@@ -45,18 +40,11 @@ async def test_transaction_response_datetime_is_jst(client: AsyncClient, db_sess
 
 @pytest.mark.asyncio
 async def test_transaction_list_response_datetime_is_jst(
-    client: AsyncClient, db_session: AsyncSession, auth_user
+    client: AsyncClient, db_session: AsyncSession, auth_user, default_account_id
 ):
-    """取引一覧APIのレスポンスの日時がJST ISO形式であること
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-    """
-    # 取引データを登録
     transaction_data = {
         "symbol": "8058",
+        "account_id": default_account_id,
         "transaction_type": "buy",
         "quantity": "10.0",
         "price": "3000.0",
@@ -80,19 +68,15 @@ async def test_transaction_list_response_datetime_is_jst(
 
 @pytest.mark.asyncio
 async def test_dividend_response_datetime_is_jst(
-    client: AsyncClient, db_session: AsyncSession, auth_user, setup_japanese_stock_data
+    client: AsyncClient,
+    db_session: AsyncSession,
+    auth_user,
+    default_account_id,
+    setup_japanese_stock_data,
 ):
-    """配当APIのレスポンスの日時がJST ISO形式であること
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-        setup_japanese_stock_data: 日本株のテストデータ
-    """
-    # 配当データを登録（naive datetimeで送信）
     dividend_data = {
         "symbol": "8058",
+        "account_id": default_account_id,
         "payment_date": "2024-03-15T00:00:00",  # naive datetime
         "shares_owned": "100.0",
         "total_amount": "25000.0",
@@ -174,20 +158,12 @@ async def test_holdings_response_datetime_is_jst(
 
 
 @pytest.mark.asyncio
-async def test_transaction_monthly_summary_uses_jst(client: AsyncClient, db_session: AsyncSession, auth_user):
-    """月次取引集計がJST基準で集計されること
-
-    JST 2024-12-01 00:00:00（= UTC 2024-11-30 15:00:00）の取引が
-    12月として集計されることを確認する。
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-    """
-    # JST 12/1 0:00 の取引を登録（JSTタイムゾーン付きで送信）
+async def test_transaction_monthly_summary_uses_jst(
+    client: AsyncClient, db_session: AsyncSession, auth_user, default_account_id
+):
     transaction_data = {
         "symbol": "8058",
+        "account_id": default_account_id,
         "transaction_type": "buy",
         "quantity": "10.0",
         "price": "3000.0",
@@ -215,20 +191,12 @@ async def test_transaction_monthly_summary_uses_jst(client: AsyncClient, db_sess
 
 
 @pytest.mark.asyncio
-async def test_transaction_yearly_summary_uses_jst(client: AsyncClient, db_session: AsyncSession, auth_user):
-    """年次取引集計がJST基準で集計されること
-
-    JST 2024-01-01 00:00:00（= UTC 2023-12-31 15:00:00）の取引が
-    2024年として集計されることを確認する。
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-    """
-    # JST 2024/1/1 0:00 の取引を登録（JSTタイムゾーン付きで送信）
+async def test_transaction_yearly_summary_uses_jst(
+    client: AsyncClient, db_session: AsyncSession, auth_user, default_account_id
+):
     transaction_data = {
         "symbol": "8058",
+        "account_id": default_account_id,
         "transaction_type": "buy",
         "quantity": "10.0",
         "price": "3000.0",

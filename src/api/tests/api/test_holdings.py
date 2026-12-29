@@ -11,20 +11,12 @@ from ..conftest import MOCK_JAPAN_STOCK_PRICE_UPDATED, MOCK_US_STOCK_PRICE_UPDAT
 
 @pytest.mark.asyncio
 async def test_recalculate_holding_pl_japanese_stock(
-    client: AsyncClient, db_session: AsyncSession, auth_user, setup_japanese_stock_data
+    client: AsyncClient,
+    db_session: AsyncSession,
+    auth_user,
+    default_account_id,
+    setup_japanese_stock_data,
 ):
-    """日本株の保有損益再計算テスト
-
-    期待する動作:
-    - ステータスコード200
-    - 更新された保有情報を返却
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-        setup_japanese_stock_data: 日本株のテストデータ
-    """
     # 保有損益再計算APIを呼び出し
     response = await client.post("/api/v1/holdings/8058/recalculate")
 
@@ -38,7 +30,14 @@ async def test_recalculate_holding_pl_japanese_stock(
     assert data["unrealized_pl_percentage"] is not None
     assert data["total_pl"] is not None
     assert data["total_pl_percentage"] is not None
-    assert data["account_holdings"] == [{"account_type": "NISA(成長投資枠)", "quantity": 100.0}]
+    assert data["account_holdings"] == [
+        {
+            "account_id": default_account_id,
+            "account_name": "自分",
+            "account_type": "NISA(成長投資枠)",
+            "quantity": 100.0,
+        }
+    ]
 
 
 @pytest.mark.asyncio
@@ -82,6 +81,7 @@ async def test_list_holdings(
     client: AsyncClient,
     db_session: AsyncSession,
     auth_user,
+    default_account_id,
     setup_japanese_stock_data,
     create_transaction,
 ):
@@ -137,8 +137,18 @@ async def test_list_holdings(
     assert target["country"] == "JP"
     assert target["sector_name"] == "商社・卸売"
     assert target["account_holdings"] == [
-        {"account_type": "NISA(成長投資枠)", "quantity": 100.0},
-        {"account_type": "特定", "quantity": 20.0},
+        {
+            "account_id": default_account_id,
+            "account_name": "自分",
+            "account_type": "NISA(成長投資枠)",
+            "quantity": 100.0,
+        },
+        {
+            "account_id": default_account_id,
+            "account_name": "自分",
+            "account_type": "特定",
+            "quantity": 20.0,
+        },
     ]
 
 

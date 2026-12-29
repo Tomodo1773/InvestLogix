@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import models, schemas
 from .errors import DuplicateStockSplitError, StockNotFoundError
+from .holding_service import rebuild_position
 
 
 class StockSplitService:
@@ -42,8 +43,8 @@ class StockSplitService:
         self.db.add(db_split)
         await self.db.flush()
 
-        # 調整値を再計算（ユーザーの取引のみ対象）
-        await self.recalculate_adjusted_values(split_data.symbol, user_id)
+        # 調整値・保有ポジション・実現損益を rebuild_position で一括同期する
+        await rebuild_position(self.db, user_id, split_data.symbol, fallback_to_external=False)
 
         await self.db.flush()
         await self.db.refresh(db_split)
@@ -164,8 +165,8 @@ class StockSplitService:
         await self.db.delete(split)
         await self.db.flush()
 
-        # 調整値を再計算（ユーザーの取引のみ対象）
-        await self.recalculate_adjusted_values(symbol, user_id)
+        # 調整値・保有ポジション・実現損益を rebuild_position で一括同期する
+        await rebuild_position(self.db, user_id, symbol, fallback_to_external=False)
 
         await self.db.flush()
         logger.info(
@@ -175,89 +176,3 @@ class StockSplitService:
             split_id,
         )
         return True
-
-    async def recalculate_adjusted_values(self, symbol: str, user_id: int) -> None:
-        """
-        指定銘柄のユーザー取引の調整値を再計算する（冪等性保証）
-
-        計算ロジック:
-        1. 該当銘柄・ユーザーの全分割情報を取得（split_date順）
-        2. 該当銘柄・ユーザーの全取引を取得
-        3. 各取引に対して:
-           - 取引日より後の分割を全て適用
-           - adjusted_quantity = quantity * (split_ratio1 * split_ratio2 * ...)
-           - adjusted_price = price / (split_ratio1 * split_ratio2 * ...)
-
-        Args:
-            symbol: 銘柄コード
-            user_id: ユーザーID
-        """
-        # 分割情報を日付順で取得（ユーザーIDでフィルタリング）
-        splits_result = await self.db.execute(
-            select(models.StockSplit)
-            .where(
-                models.StockSplit.symbol == symbol,
-                models.StockSplit.user_id == user_id,
-            )
-            .order_by(models.StockSplit.split_date.asc())
-        )
-        splits = list(splits_result.scalars().all())
-
-        # 分割情報がない場合は調整値をNULLに設定
-        if not splits:
-            transactions_result = await self.db.execute(
-                select(models.Transaction).where(
-                    models.Transaction.symbol == symbol,
-                    models.Transaction.user_id == user_id,
-                )
-            )
-            transactions = list(transactions_result.scalars().all())
-
-            for transaction in transactions:
-                transaction.adjusted_quantity = None
-                transaction.adjusted_price = None
-
-            await self.db.flush()
-            logger.info(
-                "Transactionを更新しました action=bulk_update user_id={} symbol={} count={} reason=no_splits",
-                user_id,
-                symbol,
-                len(transactions),
-            )
-            return
-
-        # ユーザーの全取引を取得
-        transactions_result = await self.db.execute(
-            select(models.Transaction).where(
-                models.Transaction.symbol == symbol,
-                models.Transaction.user_id == user_id,
-            )
-        )
-        transactions = list(transactions_result.scalars().all())
-
-        # 各取引の調整値を計算
-        for transaction in transactions:
-            cumulative_ratio = 1.0
-
-            # 取引日より後の分割を全て適用
-            for split in splits:
-                if transaction.transaction_date < split.split_date:
-                    cumulative_ratio *= split.split_ratio
-
-            # 調整値を設定
-            if cumulative_ratio != 1.0:
-                transaction.adjusted_quantity = transaction.quantity * cumulative_ratio
-                transaction.adjusted_price = transaction.price / cumulative_ratio
-            else:
-                # 分割の影響を受けない場合はNULL
-                transaction.adjusted_quantity = None
-                transaction.adjusted_price = None
-
-        await self.db.flush()
-        logger.info(
-            "Transactionを更新しました action=bulk_update user_id={} symbol={} count={} split_count={}",
-            user_id,
-            symbol,
-            len(transactions),
-            len(splits),
-        )

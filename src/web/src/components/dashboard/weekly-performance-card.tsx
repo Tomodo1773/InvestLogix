@@ -8,6 +8,7 @@ interface WeeklyPerformanceCardProps {
   performers: StockWeeklyPerformance[] | undefined
   direction: "top" | "bottom"
   isLoading: boolean
+  showAllAccountsBadge?: boolean
 }
 
 const DIRECTION_META = {
@@ -44,7 +45,12 @@ function PerformerList({ performers }: { performers: StockWeeklyPerformance[] })
   )
 }
 
-export function WeeklyPerformanceCard({ performers, direction, isLoading }: WeeklyPerformanceCardProps) {
+export function WeeklyPerformanceCard({
+  performers,
+  direction,
+  isLoading,
+  showAllAccountsBadge = false,
+}: WeeklyPerformanceCardProps) {
   const meta = DIRECTION_META[direction]
 
   const renderBody = () => {
@@ -63,6 +69,11 @@ export function WeeklyPerformanceCard({ performers, direction, isLoading }: Week
         <CardTitle className="flex items-center gap-2">
           <meta.Icon className={`h-5 w-5 ${meta.iconColor}`} />
           {meta.title}
+          {showAllAccountsBadge ? (
+            <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+              全口座合算
+            </span>
+          ) : null}
         </CardTitle>
       </CardHeader>
       <CardContent>{renderBody()}</CardContent>

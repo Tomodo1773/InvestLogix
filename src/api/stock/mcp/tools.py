@@ -51,8 +51,10 @@ class ListHoldingsOutput(BaseModel):
 
 
 class AccountHoldingOutput(BaseModel):
-    """口座区分ごとの保有数量。"""
+    """口座・預かり区分ごとの保有数量。"""
 
+    account_id: int
+    account_name: str
     account_type: AccountType
     quantity: float
     model_config = ConfigDict(from_attributes=True)

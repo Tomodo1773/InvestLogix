@@ -8,6 +8,28 @@ export interface User {
   is_admin: boolean
 }
 
+// Accounts
+type NisaType = "adult" | "minor"
+
+export interface Account {
+  account_id: number
+  user_id: number
+  name: string
+  nisa_type: NisaType
+  created_at: string
+}
+
+export interface AccountNisaSummary {
+  account_id: number
+  account_name: string
+  nisa_type: NisaType
+  year: number
+  growth_used: number
+  accumulation_used: number
+  growth_limit: number
+  accumulation_limit: number
+}
+
 // Portfolio
 export interface PortfolioSummary {
   total_cost: number
@@ -52,6 +74,7 @@ export interface Holding {
   user_id: number
   last_updated: string
   stock_name: string | null
+  market?: string | null
   security_type: string | null
   currency: string | null
   country: "JP" | "US" | "OTHER" | null
@@ -61,6 +84,8 @@ export interface Holding {
 }
 
 interface AccountHolding {
+  account_id: number
+  account_name: string
   account_type: AccountType
   quantity: number
 }
@@ -77,6 +102,8 @@ type AccountType = "NISA(成長投資枠)" | "NISA(つみたて投資枠)" | "�
 
 export interface Transaction {
   symbol: string
+  account_id: number
+  account_name?: string | null
   transaction_type: "buy" | "sell"
   quantity: number
   price: number
@@ -90,6 +117,7 @@ export interface Transaction {
   transaction_id: number
   user_id: number
   transaction_date: string
+  settlement_date?: string | null
   stock_name: string | null
 }
 
@@ -101,6 +129,8 @@ export interface TransactionWithPL extends Transaction {
 // Dividends
 export interface Dividend {
   symbol: string
+  account_id: number
+  account_name?: string | null
   payment_date: string
   shares_owned: number
   total_amount: number
@@ -185,6 +215,7 @@ export interface CsvTransactionPreview {
   fee: number
   tax: number
   transaction_date: string
+  settlement_date: string | null
 }
 
 export interface ImportPreviewResponse {
@@ -196,6 +227,7 @@ export interface ImportPreviewResponse {
 }
 
 export interface ImportConfirmRequest {
+  account_id: number
   transactions: {
     symbol: string
     transaction_type: "buy" | "sell"
@@ -206,6 +238,7 @@ export interface ImportConfirmRequest {
     fee: number
     tax: number
     transaction_date: string
+    settlement_date: string | null
   }[]
 }
 
@@ -233,6 +266,7 @@ export interface DividendImportPreviewResponse {
 }
 
 export interface DividendImportConfirmRequest {
+  account_id: number
   dividends: {
     symbol: string
     payment_date: string

@@ -22,6 +22,7 @@ type TimeFrame = "daily" | "monthly" | "yearly"
 interface AssetChartProps {
   history: PortfolioHistoryItem[] | undefined
   isLoading: boolean
+  showAllAccountsBadge?: boolean
 }
 
 export function filterDataByTimeFrame(
@@ -45,7 +46,7 @@ export function filterDataByTimeFrame(
   return Array.from(grouped.values())
 }
 
-export function AssetChart({ history, isLoading }: AssetChartProps) {
+export function AssetChart({ history, isLoading, showAllAccountsBadge = false }: AssetChartProps) {
   const [timeFrame, setTimeFrame] = useState<TimeFrame>("monthly")
 
   const filteredData = useMemo(() => {
@@ -93,7 +94,14 @@ export function AssetChart({ history, isLoading }: AssetChartProps) {
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between">
-        <CardTitle>Changes in Assets</CardTitle>
+        <div className="flex items-center gap-2">
+          <CardTitle>Changes in Assets</CardTitle>
+          {showAllAccountsBadge ? (
+            <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+              全口座合算
+            </span>
+          ) : null}
+        </div>
         <div className="flex gap-1">
           {(["daily", "monthly", "yearly"] as const).map((tf) => (
             <Button

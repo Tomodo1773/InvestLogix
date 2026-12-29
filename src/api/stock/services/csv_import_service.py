@@ -6,6 +6,7 @@ SBI証券からエクスポートした約定履歴CSVをパースし、
 
 import io
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -30,6 +31,7 @@ class ParsedTransaction:
     fee: float
     tax: float
     transaction_date: datetime
+    settlement_date: date | None = None
     settlement_currency: str | None = None
 
     def __key(self):
@@ -199,6 +201,10 @@ def parse_csv_content(content: bytes) -> tuple[list[ParsedTransaction], list[str
 
     # 日付の変換
     df_raw["約定日"] = df_raw["約定日"].apply(parse_date)
+    if "受渡日" in df_raw.columns:
+        df_raw["受渡日"] = df_raw["受渡日"].apply(parse_date)
+    else:
+        df_raw["受渡日"] = None
 
     # 必要なカラムのみ抽出
     sbi_data = df_raw[
@@ -207,6 +213,7 @@ def parse_csv_content(content: bytes) -> tuple[list[ParsedTransaction], list[str
             "銘柄",
             "預り",
             "約定日",
+            "受渡日",
             "取引",
             "約定数量",
             "約定単価",
@@ -221,6 +228,7 @@ def parse_csv_content(content: bytes) -> tuple[list[ParsedTransaction], list[str
         "name",
         "custody_type",
         "trade_date",
+        "settlement_date",
         "type",
         "amount",
         "price",
@@ -244,6 +252,9 @@ def parse_csv_content(content: bytes) -> tuple[list[ParsedTransaction], list[str
 
     # SBI CSVの日付は日本時間の日付として扱う
     sbi_data["trade_date"] = pd.to_datetime(sbi_data["trade_date"], format="%Y/%m/%d").dt.tz_localize(JST)
+    sbi_data["settlement_date"] = pd.to_datetime(
+        sbi_data["settlement_date"], format="%Y/%m/%d", errors="coerce"
+    ).dt.date
 
     # ParsedTransactionオブジェクトのリストに変換
     transactions = []
@@ -256,6 +267,7 @@ def parse_csv_content(content: bytes) -> tuple[list[ParsedTransaction], list[str
             errors.append(f"スキップ: シンボル不明 - {row['name']}")
             continue
 
+        settlement_val = row["settlement_date"]
         transactions.append(
             ParsedTransaction(
                 symbol=str(row["symbol"]),
@@ -268,6 +280,7 @@ def parse_csv_content(content: bytes) -> tuple[list[ParsedTransaction], list[str
                 fee=float(row["fee"]),
                 tax=float(row["tax"]),
                 transaction_date=row["trade_date"],
+                settlement_date=settlement_val if pd.notnull(settlement_val) else None,
                 settlement_currency=str(row["settlement_currency"]),
             )
         )
@@ -328,14 +341,14 @@ def detect_new_transactions(
     Returns:
         list[ParsedTransaction]: 新規取引のリスト
     """
-    # 既存取引をParsedTransactionに変換してセット化
-    existing_set = set()
+    # 既存取引をParsedTransactionに変換してCounter化（同口座・同日・同額の複数約定を潰さない）
+    existing_counter: Counter[ParsedTransaction] = Counter()
     for tx in existing_transactions:
         # Enumか文字列かに対応
         tx_type = tx.transaction_type.value if hasattr(tx.transaction_type, "value") else tx.transaction_type
         acc_type = tx.account_type.value if hasattr(tx.account_type, "value") else tx.account_type
 
-        existing_set.add(
+        existing_counter[
             ParsedTransaction(
                 symbol=tx.symbol,
                 name="",  # 名前は比較に使わない
@@ -348,20 +361,20 @@ def detect_new_transactions(
                 tax=tx.tax,
                 transaction_date=tx.transaction_date,
             )
-        )
+        ] += 1
 
-    # 差分を計算
-    parsed_set = set(parsed_transactions)
-    diff_set = parsed_set - existing_set
+    # 差分を計算（既存件数分だけ差し引き、残った新規分をすべて保持）
+    parsed_counter = Counter(parsed_transactions)
+    diff_list = list((parsed_counter - existing_counter).elements())
 
-    # UI側でのプレビュー順が毎回変わらないよう、日付等で順序を安定化
+    # 同日売買は買付→売却の順になるよう順序を安定化（文字コード順で「売却」が先になるのを防ぐ）
     new_transactions = sorted(
-        diff_set,
+        diff_list,
         key=lambda tx: (
             tx.transaction_date,
             tx.symbol,
+            0 if tx.transaction_type == "buy" else 1,
             tx.account_type,
-            tx.transaction_type,
         ),
     )
 

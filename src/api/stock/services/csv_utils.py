@@ -55,14 +55,17 @@ def parse_date(val) -> str | None:
     """日付文字列をYYYY/MM/DD形式に変換
 
     SBI証券CSVの複数日付形式に対応する。
-    - YYYY年MM月DD日 形式（外貨建てCSV）
-    - YYYY/MM/DD 形式（円建てCSV）
+    - YYYY年MM月DD日 形式（外貨建てCSV 約定日）
+    - YYYY/MM/DD 形式（円建てCSV 約定日・受渡日）
+    - YY/MM/DD 形式（外貨建てCSV 国内受渡日）
     """
     if is_empty(val):
         return None
     val_str = str(val).strip()
     if "年" in val_str:
         return pd.to_datetime(val_str, format="%Y年%m月%d日").strftime("%Y/%m/%d")
+    if len(val_str.split("/")[0]) == 2:
+        return pd.to_datetime(val_str, format="%y/%m/%d").strftime("%Y/%m/%d")
     return pd.to_datetime(val_str, format="%Y/%m/%d").strftime("%Y/%m/%d")
 
 

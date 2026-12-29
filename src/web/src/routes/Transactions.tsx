@@ -4,9 +4,15 @@ import { TransactionsTable } from "@/components/transactions/transactions-table"
 import { Button } from "@/components/ui/button"
 import { getTransactions } from "@/lib/api/client"
 import { SWR_KEYS } from "@/lib/api/keys"
+import { useAccountStore } from "@/lib/stores/account-store"
 
 export default function Transactions() {
-  const { data: transactions, isLoading, mutate } = useSWR(SWR_KEYS.transactions, getTransactions)
+  const selectedAccountId = useAccountStore((state) => state.selectedAccountId)
+  const {
+    data: transactions,
+    isLoading,
+    mutate,
+  } = useSWR(SWR_KEYS.transactions(selectedAccountId), () => getTransactions(selectedAccountId))
 
   const handleRefresh = () => {
     mutate()

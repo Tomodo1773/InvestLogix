@@ -4,7 +4,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import models, schemas
 from ..utils import get_jst_extract_columns
-from .holding_service import update_single_holding_pl
+from .account_service import ensure_account_exists
+from .holding_service import rebuild_position
 from .stock_service import StockService
 
 
@@ -14,6 +15,9 @@ class DividendService:
         self.stock_service = StockService(db)
 
     async def create_dividend(self, dividend: schemas.DividendCreate, user_id: int) -> models.Dividend | None:
+        # 口座の存在確認
+        account = await ensure_account_exists(self.db, user_id, dividend.account_id)
+
         # 株式の存在確認または登録
         await self.stock_service.get_or_create_stock(dividend.symbol, user_id)
 
@@ -22,39 +26,25 @@ class DividendService:
         self.db.add(db_dividend)
         await self.db.flush()
 
-        # Holdingsテーブルのtotal_dividendを更新
-        holdings_query = select(models.Holding).where(
-            models.Holding.user_id == user_id, models.Holding.symbol == dividend.symbol
-        )
-        holdings_result = await self.db.execute(holdings_query)
-        holding = holdings_result.scalar_one_or_none()
-        logger.info(
-            "Holdingsを取得しました action=select user_id={} symbol={} found={}",
-            user_id,
-            dividend.symbol,
-            bool(holding),
-        )
-
-        if holding:
-            # total_dividend に配当の純額（税・手数料控除後）を加算
-            net_dividend = float(dividend.total_amount)
-            if dividend.tax is not None:
-                net_dividend -= float(dividend.tax)
-            if dividend.fee is not None:
-                net_dividend -= float(dividend.fee)
-
-            holding.total_dividend = (holding.total_dividend or 0.0) + net_dividend
-            # 注: unrealized_pl等の損益計算はupdate_single_holding_plに一元化
+        # 保有中の銘柄であれば配当総額・損益を再構築（取引未登録銘柄にはHoldingを作らない）
+        holding_exists = (
+            await self.db.execute(
+                select(models.Holding.symbol).where(
+                    models.Holding.user_id == user_id, models.Holding.symbol == dividend.symbol
+                )
+            )
+        ).scalar_one_or_none()
+        if holding_exists is not None:
+            await rebuild_position(self.db, user_id, dividend.symbol, fallback_to_external=True)
 
         await self.db.flush()
         await self.db.refresh(db_dividend)
-
-        # 配当登録後に保有損益を更新
-        await update_single_holding_pl(self.db, user_id, dividend.symbol)
+        db_dividend.account_name = account.name
 
         logger.info(
-            "Dividendに登録しました action=commit user_id={} symbol={} dividend_id={} total_amount={} payment_date={}",
+            "Dividendに登録しました action=commit user_id={} account_id={} symbol={} dividend_id={} total_amount={} payment_date={}",
             user_id,
+            dividend.account_id,
             dividend.symbol,
             db_dividend.dividend_id,
             dividend.total_amount,
@@ -64,17 +54,27 @@ class DividendService:
         return db_dividend
 
     async def list_dividends(
-        self, user_id: int, symbol: str | None = None, *, limit: int | None = None
+        self,
+        user_id: int,
+        symbol: str | None = None,
+        *,
+        account_id: int | None = None,
+        limit: int | None = None,
     ) -> list[models.Dividend]:
+        if account_id is not None:
+            await ensure_account_exists(self.db, user_id, account_id)
+
         query = (
-            select(models.Dividend, models.Stock.name)
+            select(models.Dividend, models.Stock.name, models.Account.name)
             .join(models.Stock, models.Dividend.symbol == models.Stock.symbol)
+            .join(models.Account, models.Dividend.account_id == models.Account.account_id)
             .where(models.Dividend.user_id == user_id)
         )
 
-        # シンボルが指定されている場合は、フィルタリングを追加
         if symbol:
             query = query.where(models.Dividend.symbol == symbol)
+        if account_id is not None:
+            query = query.where(models.Dividend.account_id == account_id)
 
         query = query.order_by(models.Dividend.payment_date.desc(), models.Dividend.dividend_id.desc())
         if limit is not None:
@@ -85,42 +85,37 @@ class DividendService:
         for row in result:
             dividend = row[0]
             dividend.stock_name = row[1]
+            dividend.account_name = row[2]
             dividends.append(dividend)
         logger.info(
-            "Dividendを取得しました action=select user_id={} symbol={} count={}",
+            "Dividendを取得しました action=select user_id={} account_id={} symbol={} count={}",
             user_id,
+            account_id,
             symbol,
             len(dividends),
         )
         return dividends
 
-    async def get_monthly_dividends(self, user_id: int) -> list[dict]:
-        """月次の配当金集計を取得する
+    async def get_monthly_dividends(self, user_id: int, account_id: int | None = None) -> list[dict]:
+        """月次の配当金集計を取得する。"""
+        if account_id is not None:
+            await ensure_account_exists(self.db, user_id, account_id)
 
-        Args:
-            user_id: ユーザーID
-
-        Returns:
-            List[dict]: 月ごとの配当金集計のリスト（年月と配当金額）
-        """
-        # payment_date を JST に変換して月ごとに配当金を集計するクエリ
-        # ※ payment_date は DB では UTC で保存されているため、JST への変換が必要
         year, month = get_jst_extract_columns(models.Dividend.payment_date)
 
-        query = (
-            select(
-                year,
-                month,
-                func.sum(
-                    models.Dividend.total_amount
-                    - func.coalesce(models.Dividend.tax, 0)
-                    - func.coalesce(models.Dividend.fee, 0)
-                ).label("total_dividend"),
-            )
-            .where(models.Dividend.user_id == user_id)
-            .group_by(year, month)
-            .order_by(year, month)
-        )
+        query = select(
+            year,
+            month,
+            func.sum(
+                models.Dividend.total_amount
+                - func.coalesce(models.Dividend.tax, 0)
+                - func.coalesce(models.Dividend.fee, 0)
+            ).label("total_dividend"),
+        ).where(models.Dividend.user_id == user_id)
+        if account_id is not None:
+            query = query.where(models.Dividend.account_id == account_id)
+
+        query = query.group_by(year, month).order_by(year, month)
 
         result = await self.db.execute(query)
 
@@ -159,18 +154,16 @@ class DividendService:
         return monthly_dividends
 
     async def get_dividends_by_symbol(
-        self, user_id: int, year: int | None = None, month: int | None = None
+        self,
+        user_id: int,
+        year: int | None = None,
+        month: int | None = None,
+        account_id: int | None = None,
     ) -> list[dict]:
-        """銘柄別の配当金集計を取得する（税・手数料控除後の純額、金額降順）
+        """銘柄別の配当金集計を取得する（税・手数料控除後の純額、金額降順）。"""
+        if account_id is not None:
+            await ensure_account_exists(self.db, user_id, account_id)
 
-        Args:
-            user_id: ユーザーID
-            year: 集計対象の年（monthと同時指定必須）
-            month: 集計対象の月（yearと同時指定必須）
-
-        Returns:
-            List[dict]: 銘柄ごとの配当金集計のリスト（銘柄コード・銘柄名・配当金額）
-        """
         total_dividend = func.sum(
             models.Dividend.total_amount
             - func.coalesce(models.Dividend.tax, 0)
@@ -187,6 +180,8 @@ class DividendService:
             .where(models.Dividend.user_id == user_id)
         )
 
+        if account_id is not None:
+            query = query.where(models.Dividend.account_id == account_id)
         if year is not None and month is not None:
             jst_year, jst_month = get_jst_extract_columns(models.Dividend.payment_date)
             query = query.where(jst_year == year, jst_month == month)

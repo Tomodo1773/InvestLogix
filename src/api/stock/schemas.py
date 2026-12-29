@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
@@ -30,6 +30,13 @@ class AccountType(str, Enum):
     JUNIOR_NISA = "ジュニアNISA"
     OLD_NISA = "旧NISA"
     SPECIFIC = "特定"
+
+
+class NisaType(str, Enum):
+    """口座のNISA枠ルール区分"""
+
+    ADULT = "adult"
+    MINOR = "minor"
 
 
 class StockBase(BaseModel):
@@ -150,6 +157,35 @@ class User(UserBase):
         return to_jst(v).isoformat() if v else None
 
 
+class Account(BaseModel):
+    """証券口座情報"""
+
+    account_id: int
+    user_id: int
+    name: str
+    nisa_type: NisaType
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+    @field_serializer("created_at")
+    def serialize_created_at(self, v: datetime) -> str:
+        """レスポンス時: JSTに変換してISO形式で返す"""
+        return to_jst(v).isoformat() if v else None
+
+
+class AccountNisaSummary(BaseModel):
+    """口座別の年間NISA投資枠利用状況"""
+
+    account_id: int
+    account_name: str
+    nisa_type: NisaType
+    year: int
+    growth_used: float
+    accumulation_used: float
+    growth_limit: float
+    accumulation_limit: float
+
+
 class HoldingBase(BaseModel):
     symbol: str
     quantity: float
@@ -173,6 +209,8 @@ class HoldingNoteUpdate(BaseModel):
 
 
 class AccountHolding(BaseModel):
+    account_id: int
+    account_name: str
     account_type: AccountType
     quantity: float
 
@@ -181,6 +219,7 @@ class Holding(HoldingBase):
     user_id: int
     last_updated: datetime
     stock_name: str | None = None
+    market: str | None = None
     security_type: str | None = None
     currency: str | None = None
     country: str | None = None
@@ -196,6 +235,7 @@ class Holding(HoldingBase):
 
 class TransactionBase(BaseModel):
     symbol: str
+    account_id: int
     transaction_type: TransactionType
     quantity: float
     price: float
@@ -206,6 +246,7 @@ class TransactionBase(BaseModel):
     fee: float
     tax: float
     realized_pl: float | None = None
+    settlement_date: date | None = None
 
 
 class Transaction(TransactionBase):
@@ -213,6 +254,7 @@ class Transaction(TransactionBase):
     user_id: int
     transaction_date: datetime
     stock_name: str | None = None  # 銘柄名を追加
+    account_name: str | None = None  # 口座名を追加
     model_config = ConfigDict(from_attributes=True)
 
     @field_serializer("transaction_date")
@@ -253,6 +295,7 @@ class PortfolioHistory(PortfolioHistoryBase):
 
 class DividendBase(BaseModel):
     symbol: str
+    account_id: int
     payment_date: datetime = Field(
         ...,
         json_schema_extra={"examples": ["2024-03-15T00:00:00+09:00", "2024-03-15T00:00:00", "2024-03-15"]},
@@ -273,6 +316,7 @@ class Dividend(DividendBase):
     dividend_id: int
     user_id: int
     stock_name: str | None = None  # 銘柄名を追加
+    account_name: str | None = None  # 口座名を追加
     model_config = ConfigDict(from_attributes=True)
 
     @field_serializer("payment_date")
@@ -372,17 +416,19 @@ class TransactionCreate(BaseModel):
     """取引登録リクエスト"""
 
     symbol: str
+    account_id: int
     transaction_type: TransactionType
-    quantity: float
-    price: float
-    usd_price: float | None = None
+    quantity: float = Field(..., gt=0, allow_inf_nan=False)
+    price: float = Field(..., gt=0, allow_inf_nan=False)
+    usd_price: float | None = Field(None, gt=0, allow_inf_nan=False)
     account_type: AccountType
-    fee: float
-    tax: float
+    fee: float = Field(..., ge=0, allow_inf_nan=False)
+    tax: float = Field(..., ge=0, allow_inf_nan=False)
     transaction_date: datetime = Field(
         ...,
         json_schema_extra={"examples": ["2024-01-15T10:30:00+09:00", "2024-01-15T10:30:00", "2024-01-15"]},
     )
+    settlement_date: date | None = None
 
     @field_validator("transaction_date", mode="before")
     @classmethod
@@ -478,6 +524,7 @@ class CsvTransactionPreview(BaseModel):
     fee: float
     tax: float
     transaction_date: datetime
+    settlement_date: date | None = None
 
     @field_serializer("transaction_date")
     def serialize_transaction_date(self, v: datetime) -> str:
@@ -495,10 +542,31 @@ class ImportPreviewResponse(BaseModel):
     errors: list[str]
 
 
+class ImportTransactionItem(BaseModel):
+    """CSV確定リクエストの1取引分（口座IDはトップレベルで統一指定）"""
+
+    symbol: str
+    transaction_type: TransactionType
+    quantity: float = Field(..., gt=0, allow_inf_nan=False)
+    price: float = Field(..., gt=0, allow_inf_nan=False)
+    usd_price: float | None = Field(None, gt=0, allow_inf_nan=False)
+    account_type: AccountType
+    fee: float = Field(..., ge=0, allow_inf_nan=False)
+    tax: float = Field(..., ge=0, allow_inf_nan=False)
+    transaction_date: datetime
+    settlement_date: date | None = None
+
+    @field_validator("transaction_date", mode="before")
+    @classmethod
+    def validate_transaction_date(cls, v: str | datetime) -> datetime:
+        return from_jst_input(v)
+
+
 class ImportConfirmRequest(BaseModel):
     """インポート確認リクエスト"""
 
-    transactions: list[TransactionCreate]
+    account_id: int
+    transactions: list[ImportTransactionItem]
 
 
 class ImportConfirmResponse(BaseModel):
@@ -535,10 +603,27 @@ class DividendImportPreviewResponse(BaseModel):
     errors: list[str]
 
 
+class ImportDividendItem(BaseModel):
+    """配当CSV確定リクエストの1件分（口座IDはトップレベルで統一指定）"""
+
+    symbol: str
+    payment_date: datetime
+    shares_owned: float
+    total_amount: float
+    tax: float | None = 0.0
+    fee: float | None = 0.0
+
+    @field_validator("payment_date", mode="before")
+    @classmethod
+    def validate_payment_date(cls, v: str | datetime) -> datetime:
+        return from_jst_input(v)
+
+
 class DividendImportConfirmRequest(BaseModel):
     """配当金インポート確認リクエスト"""
 
-    dividends: list[DividendCreate]
+    account_id: int
+    dividends: list[ImportDividendItem]
 
 
 class DividendImportConfirmResponse(BaseModel):

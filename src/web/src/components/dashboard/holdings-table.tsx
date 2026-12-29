@@ -18,6 +18,7 @@ interface HoldingsTableProps {
   holdings: Holding[] | undefined
   isLoading: boolean
   weeklyChangeMap?: ReadonlyMap<string, number>
+  showAccountBadges?: boolean
 }
 
 type SortKey =
@@ -65,7 +66,12 @@ function UnitLotIndicator({ holding }: { holding: Holding }) {
   )
 }
 
-export function HoldingsTable({ holdings, isLoading, weeklyChangeMap }: HoldingsTableProps) {
+export function HoldingsTable({
+  holdings,
+  isLoading,
+  weeklyChangeMap,
+  showAccountBadges = false,
+}: HoldingsTableProps) {
   const { sortKey, sortDirection, handleSort, getSortIcon } = useTableSort<SortKey>({
     defaultSortKey: "market_value",
     defaultSortDirection: "desc",
@@ -219,6 +225,10 @@ export function HoldingsTable({ holdings, isLoading, weeklyChangeMap }: Holdings
                     const weeklyChangeText = formatPercentOrDash(weeklyChange)
                     const weeklyChangeColor = weeklyChange !== undefined ? getPLColorClass(weeklyChange) : ""
 
+                    const accountNames = Array.from(
+                      new Set(holding.account_holdings.map((item) => item.account_name))
+                    )
+
                     return (
                       <TableRow key={holding.symbol}>
                         <TableCell>
@@ -227,7 +237,19 @@ export function HoldingsTable({ holdings, isLoading, weeklyChangeMap }: Holdings
                               <div className="font-medium hover:underline">
                                 {holding.stock_name || holding.symbol}
                               </div>
-                              <div className="text-sm text-muted-foreground">{holding.symbol}</div>
+                              <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+                                <span>{holding.symbol}</span>
+                                {showAccountBadges && accountNames.length > 0
+                                  ? accountNames.map((name) => (
+                                      <span
+                                        key={name}
+                                        className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
+                                      >
+                                        {name}
+                                      </span>
+                                    ))
+                                  : null}
+                              </div>
                             </div>
                           </Link>
                         </TableCell>

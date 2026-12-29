@@ -24,7 +24,7 @@ export default function StockSplits() {
     revalidate(
       (key) =>
         typeof key === "string" &&
-        (key.startsWith(SWR_KEYS.transactions) || key.startsWith(SWR_KEYS.holdings))
+        (key.startsWith("/api/v1/transactions/") || key.startsWith("/api/v1/holdings/"))
     )
   }
 

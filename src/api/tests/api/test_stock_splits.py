@@ -4,21 +4,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 
 @pytest.mark.asyncio
-async def test_create_stock_split_and_recalculate(client: AsyncClient, db_session: AsyncSession, auth_user):
-    """株式分割登録と過去取引の調整値再計算のテスト
-
-    期待する動作:
-    - 株式分割を登録すると、過去取引の調整値が自動的に再計算される
-    - 分割比率4:1の場合、数量は4倍、価格は1/4になる
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-    """
-    # 1. 分割前の取引を登録（100株@10000円）
+async def test_create_stock_split_and_recalculate(
+    client: AsyncClient, db_session: AsyncSession, auth_user, default_account_id
+):
     transaction_data = {
         "symbol": "8058",
+        "account_id": default_account_id,
         "transaction_type": "buy",
         "quantity": "100.0",
         "price": "10000.0",
@@ -54,22 +45,12 @@ async def test_create_stock_split_and_recalculate(client: AsyncClient, db_sessio
 
 
 @pytest.mark.asyncio
-async def test_holding_calculation_with_split(client: AsyncClient, db_session: AsyncSession, auth_user):
-    """分割後の保有株計算が正しいことを確認
-
-    期待する動作:
-    - 分割前に100株@10000円で購入
-    - 4:1分割を登録
-    - 保有株情報が調整済み値で計算される（400株@2500円）
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-    """
-    # 1. 分割前の取引を登録（100株@10000円）
+async def test_holding_calculation_with_split(
+    client: AsyncClient, db_session: AsyncSession, auth_user, default_account_id
+):
     transaction_data = {
         "symbol": "8058",
+        "account_id": default_account_id,
         "transaction_type": "buy",
         "quantity": "100.0",
         "price": "10000.0",
@@ -105,23 +86,12 @@ async def test_holding_calculation_with_split(client: AsyncClient, db_session: A
 
 
 @pytest.mark.asyncio
-async def test_sell_after_split_realized_pl(client: AsyncClient, db_session: AsyncSession, auth_user):
-    """分割後の売却時に正しい実現損益が計算されることを確認
-
-    期待する動作:
-    - 分割前に100株@10000円で購入
-    - 4:1分割を登録
-    - 分割後に200株@3000円で売却
-    - 実現損益 = (3000 - 2500) * 200 = 100000円
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-    """
-    # 1. 分割前の取引を登録（100株@10000円）
+async def test_sell_after_split_realized_pl(
+    client: AsyncClient, db_session: AsyncSession, auth_user, default_account_id
+):
     buy_data = {
         "symbol": "8058",
+        "account_id": default_account_id,
         "transaction_type": "buy",
         "quantity": "100.0",
         "price": "10000.0",
@@ -143,6 +113,7 @@ async def test_sell_after_split_realized_pl(client: AsyncClient, db_session: Asy
     # 3. 分割後に200株@3000円で売却
     sell_data = {
         "symbol": "8058",
+        "account_id": default_account_id,
         "transaction_type": "sell",
         "quantity": "200.0",
         "price": "3000.0",
@@ -167,20 +138,12 @@ async def test_sell_after_split_realized_pl(client: AsyncClient, db_session: Asy
 
 
 @pytest.mark.asyncio
-async def test_recalculate_idempotency(client: AsyncClient, db_session: AsyncSession, auth_user):
-    """調整値計算の冪等性を確認
-
-    期待する動作:
-    - 同じ計算を複数回実行しても結果が同じ
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-    """
-    # 1. 分割前の取引を登録
+async def test_recalculate_idempotency(
+    client: AsyncClient, db_session: AsyncSession, auth_user, default_account_id
+):
     transaction_data = {
         "symbol": "8058",
+        "account_id": default_account_id,
         "transaction_type": "buy",
         "quantity": "100.0",
         "price": "10000.0",
@@ -216,22 +179,13 @@ async def test_recalculate_idempotency(client: AsyncClient, db_session: AsyncSes
 
 
 @pytest.mark.asyncio
-async def test_list_stock_splits_all(client: AsyncClient, db_session: AsyncSession, auth_user):
-    """全銘柄の株式分割履歴取得のテスト
-
-    期待する動作:
-    - 複数の銘柄の分割情報を登録
-    - 全銘柄の分割履歴を取得できる
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-    """
-    # 0. 銘柄の取引を登録（銘柄を作成するため）
+async def test_list_stock_splits_all(
+    client: AsyncClient, db_session: AsyncSession, auth_user, default_account_id
+):
     for symbol in ["8058", "7203"]:
         transaction_data = {
             "symbol": symbol,
+            "account_id": default_account_id,
             "transaction_type": "buy",
             "quantity": "10.0",
             "price": "1000.0",
@@ -263,22 +217,13 @@ async def test_list_stock_splits_all(client: AsyncClient, db_session: AsyncSessi
 
 
 @pytest.mark.asyncio
-async def test_list_stock_splits_by_symbol(client: AsyncClient, db_session: AsyncSession, auth_user):
-    """特定銘柄の株式分割履歴取得のテスト
-
-    期待する動作:
-    - 複数の銘柄の分割情報を登録
-    - 特定銘柄の分割履歴のみを取得できる
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-    """
-    # 0. 銘柄の取引を登録（銘柄を作成するため）
+async def test_list_stock_splits_by_symbol(
+    client: AsyncClient, db_session: AsyncSession, auth_user, default_account_id
+):
     for symbol in ["8058", "7203"]:
         transaction_data = {
             "symbol": symbol,
+            "account_id": default_account_id,
             "transaction_type": "buy",
             "quantity": "10.0",
             "price": "1000.0",
@@ -311,20 +256,12 @@ async def test_list_stock_splits_by_symbol(client: AsyncClient, db_session: Asyn
 
 
 @pytest.mark.asyncio
-async def test_delete_stock_split(client: AsyncClient, db_session: AsyncSession, auth_user):
-    """株式分割削除のテスト
-
-    期待する動作:
-    - 分割情報を削除すると、調整値が再計算される（NULLに戻る）
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-    """
-    # 1. 分割前の取引を登録
+async def test_delete_stock_split(
+    client: AsyncClient, db_session: AsyncSession, auth_user, default_account_id
+):
     transaction_data = {
         "symbol": "8058",
+        "account_id": default_account_id,
         "transaction_type": "buy",
         "quantity": "100.0",
         "price": "10000.0",
@@ -362,21 +299,10 @@ async def test_delete_stock_split(client: AsyncClient, db_session: AsyncSession,
 
 
 @pytest.mark.asyncio
-async def test_multiple_splits(client: AsyncClient, db_session: AsyncSession, auth_user):
-    """複数回の株式分割のテスト
-
-    期待する動作:
-    - 2回の分割（4:1と2:1）が正しく適用される
-    - 最終的な調整値は両方の分割比率の積（8倍）になる
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-    """
-    # 1. 分割前の取引を登録（100株@10000円）
+async def test_multiple_splits(client: AsyncClient, db_session: AsyncSession, auth_user, default_account_id):
     transaction_data = {
         "symbol": "8058",
+        "account_id": default_account_id,
         "transaction_type": "buy",
         "quantity": "100.0",
         "price": "10000.0",
@@ -413,21 +339,12 @@ async def test_multiple_splits(client: AsyncClient, db_session: AsyncSession, au
 
 
 @pytest.mark.asyncio
-async def test_create_stock_split_rejects_duplicate(client: AsyncClient, db_session: AsyncSession, auth_user):
-    """同一銘柄・同一分割基準日の重複登録が拒否されることを確認
-
-    期待する動作:
-    - 2回目の登録は409 Conflictになる
-    - 重複登録によって調整値に分割比率が二重に掛からない
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-    """
-    # 1. 分割前の取引を登録（100株@10000円）
+async def test_create_stock_split_rejects_duplicate(
+    client: AsyncClient, db_session: AsyncSession, auth_user, default_account_id
+):
     transaction_data = {
         "symbol": "8058",
+        "account_id": default_account_id,
         "transaction_type": "buy",
         "quantity": "100.0",
         "price": "10000.0",

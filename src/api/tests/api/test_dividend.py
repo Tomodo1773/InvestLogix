@@ -7,24 +7,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 @pytest.mark.asyncio
 async def test_create_dividend(
-    client: AsyncClient, db_session: AsyncSession, auth_user, setup_japanese_stock_data
+    client: AsyncClient,
+    db_session: AsyncSession,
+    auth_user,
+    default_account_id,
+    setup_japanese_stock_data,
 ):
-    """配当情報の登録テスト
-
-    期待する動作:
-    - ステータスコード200
-    - 登録された配当情報を返却
-    - 保有情報の配当総額が更新される
-
-    Args:
-        client: 非同期HTTPクライアント
-        db_session: テスト用DBセッション
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-        setup_japanese_stock_data: 日本株のテストデータ
-    """
     # 配当情報の登録
     dividend_data = {
         "symbol": "8058",
+        "account_id": default_account_id,
         "payment_date": "2024-03-15T00:00:00Z",
         "shares_owned": "100.0",
         "total_amount": "25000.0",
@@ -58,19 +50,10 @@ async def test_create_dividend(
 
 
 @pytest.mark.asyncio
-async def test_create_dividend_stock_not_found(client: AsyncClient, auth_user):
-    """存在しない銘柄の配当情報登録テスト
-
-    期待する動作:
-    - ステータスコード404
-    - エラーメッセージを返却
-
-    Args:
-        client: 非同期HTTPクライアント
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-    """
+async def test_create_dividend_stock_not_found(client: AsyncClient, auth_user, default_account_id):
     dividend_data = {
         "symbol": "INVALID",
+        "account_id": default_account_id,
         "payment_date": "2024-03-15T00:00:00Z",
         "shares_owned": "100.0",
         "total_amount": "25000.0",

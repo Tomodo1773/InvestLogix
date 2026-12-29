@@ -65,14 +65,42 @@ export function HoldingSummarySection({ holding, isLoading }: HoldingSummarySect
             <div className="space-y-2 border-t pt-4">
               <p className="text-sm text-muted-foreground">口座別保有数</p>
               {holding.account_holdings.length > 0 ? (
-                <div className="flex flex-wrap gap-2">
-                  {holding.account_holdings.map((account) => (
-                    <div
-                      key={account.account_type}
-                      className="flex items-baseline gap-2 rounded-md border bg-muted/30 px-3 py-2"
-                    >
-                      <span className="text-sm text-muted-foreground">{account.account_type}</span>
-                      <span className="font-semibold">{account.quantity.toLocaleString()}株</span>
+                <div className="space-y-2">
+                  {Array.from(
+                    holding.account_holdings.reduce(
+                      (map, item) => {
+                        const group = map.get(item.account_id) ?? {
+                          accountId: item.account_id,
+                          accountName: item.account_name,
+                          items: [] as typeof holding.account_holdings,
+                        }
+                        group.items.push(item)
+                        map.set(item.account_id, group)
+                        return map
+                      },
+                      new Map<
+                        number,
+                        {
+                          accountId: number
+                          accountName: string
+                          items: typeof holding.account_holdings
+                        }
+                      >()
+                    )
+                  ).map(([, group]) => (
+                    <div key={group.accountId} className="space-y-1.5">
+                      <p className="text-xs font-medium text-muted-foreground">{group.accountName}</p>
+                      <div className="flex flex-wrap gap-2">
+                        {group.items.map((account) => (
+                          <div
+                            key={`${account.account_id}-${account.account_type}`}
+                            className="flex items-baseline gap-2 rounded-md border bg-muted/30 px-3 py-2"
+                          >
+                            <span className="text-sm text-muted-foreground">{account.account_type}</span>
+                            <span className="font-semibold">{account.quantity.toLocaleString()}株</span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   ))}
                 </div>

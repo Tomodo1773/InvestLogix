@@ -104,6 +104,7 @@ export function DividendsTable({ dividends, isLoading }: DividendsTableProps) {
                       {getSortIcon("symbol")}
                     </div>
                   </TableHead>
+                  <TableHead>口座</TableHead>
                   <TableHead className="text-right">株数</TableHead>
                   <TableHead
                     className="cursor-pointer select-none text-right"
@@ -130,6 +131,7 @@ export function DividendsTable({ dividends, isLoading }: DividendsTableProps) {
                             <div className="text-sm text-muted-foreground">{dividend.symbol}</div>
                           </div>
                         </TableCell>
+                        <TableCell>{dividend.account_name ?? "-"}</TableCell>
                         <TableCell className="text-right">{dividend.shares_owned.toLocaleString()}</TableCell>
                         <TableCell className="text-right font-medium text-success">
                           {formatCurrency(dividend.total_amount)}
@@ -145,7 +147,7 @@ export function DividendsTable({ dividends, isLoading }: DividendsTableProps) {
                   })
                 ) : (
                   <TableRow>
-                    <TableCell colSpan={6} className="text-center text-muted-foreground">
+                    <TableCell colSpan={7} className="text-center text-muted-foreground">
                       配当金履歴がありません
                     </TableCell>
                   </TableRow>

@@ -417,19 +417,23 @@ async def mocker(request):
 
 
 @pytest_asyncio.fixture
-async def create_transaction(client, auth_user):
-    """取引データを登録するためのユーティリティフィクスチャー
+async def default_account_id(client, auth_user) -> int:
+    """認証済みユーザーのデフォルト口座IDを返すフィクスチャー"""
+    response = await client.get("/api/v1/accounts/")
+    assert response.status_code == 200
+    accounts = response.json()
+    assert len(accounts) >= 1
+    return accounts[0]["account_id"]
 
-    Args:
-        client: 非同期HTTPクライアント
-        auth_user: 認証済み一般ユーザーのフィクスチャ
 
-    Returns:
-        function: 取引登録用の関数
-    """
+@pytest_asyncio.fixture
+async def create_transaction(client, auth_user, default_account_id):
+    """取引データを登録するためのユーティリティフィクスチャー"""
 
     async def _create_transaction(transaction_data):
-        response = await client.post("/api/v1/transactions/", json=transaction_data)
+        payload = dict(transaction_data)
+        payload.setdefault("account_id", default_account_id)
+        response = await client.post("/api/v1/transactions/", json=payload)
         assert response.status_code == 200
         return response.json()
 
@@ -437,19 +441,13 @@ async def create_transaction(client, auth_user):
 
 
 @pytest_asyncio.fixture
-async def create_dividend(client, auth_user):
-    """配当データを登録するためのユーティリティフィクスチャー
-
-    Args:
-        client: 非同期HTTPクライアント
-        auth_user: 認証済み一般ユーザーのフィクスチャ
-
-    Returns:
-        function: 配当登録用の関数
-    """
+async def create_dividend(client, auth_user, default_account_id):
+    """配当データを登録するためのユーティリティフィクスチャー"""
 
     async def _create_dividend(dividend_data):
-        response = await client.post("/api/v1/dividends/", json=dividend_data)
+        payload = dict(dividend_data)
+        payload.setdefault("account_id", default_account_id)
+        response = await client.post("/api/v1/dividends/", json=payload)
         assert response.status_code == 200
         return response.json()
 

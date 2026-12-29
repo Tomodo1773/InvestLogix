@@ -102,7 +102,7 @@ export function TransactionsTable({ transactions, isLoading, mode = "all" }: Tra
     handlePageChange(1)
   }
 
-  const columnCount = mode === "holding" ? 9 : 7
+  const columnCount = mode === "holding" ? 10 : 8
   const skeletonCount = mode === "holding" ? 3 : PAGE_SIZE
 
   return (
@@ -142,6 +142,7 @@ export function TransactionsTable({ transactions, isLoading, mode = "all" }: Tra
                   ) : null}
                   <TableHead>取引種別</TableHead>
                   <TableHead>口座</TableHead>
+                  <TableHead>預かり区分</TableHead>
                   <TableHead
                     className="cursor-pointer select-none text-right"
                     onClick={() => handleSort("quantity")}
@@ -209,6 +210,7 @@ export function TransactionsTable({ transactions, isLoading, mode = "all" }: Tra
                             {isBuy ? "買付" : "売却"}
                           </span>
                         </TableCell>
+                        <TableCell>{transaction.account_name ?? "-"}</TableCell>
                         <TableCell>{transaction.account_type}</TableCell>
                         <TableCell className="text-right">{quantity.toLocaleString()}</TableCell>
                         <TableCell className="text-right">{formatCurrency(price)}</TableCell>

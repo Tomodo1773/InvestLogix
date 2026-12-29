@@ -1,28 +1,75 @@
 import { AlertCircle, CheckCircle2, Upload } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
+import useSWR from "swr"
 import { DividendImportPreviewTable } from "@/components/dividends/dividend-import-preview-table"
 import { CsvUploadForm } from "@/components/transactions/csv-upload-form"
 import { ImportPreviewTable } from "@/components/transactions/import-preview-table"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
   confirmDividendImport,
   confirmImport,
+  getAccounts,
   uploadCsvForPreview,
   uploadDividendCsvForPreview,
 } from "@/lib/api/client"
+import { SWR_KEYS } from "@/lib/api/keys"
 import type {
+  Account,
   CsvDividendPreview,
   CsvTransactionPreview,
   DividendImportPreviewResponse,
   ImportPreviewResponse,
 } from "@/lib/api/types"
+import { formatNisaType } from "@/lib/format"
 
 type Step = "upload" | "preview" | "complete"
 
+function AccountSelectField({
+  id,
+  ariaLabel,
+  accounts,
+  value,
+  onChange,
+  disabled,
+}: {
+  id: string
+  ariaLabel: string
+  accounts: Account[] | undefined
+  value: number | null
+  onChange: (accountId: number) => void
+  disabled?: boolean
+}) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>取り込み先口座（必須）</Label>
+      <Select
+        value={value !== null ? String(value) : ""}
+        onValueChange={(v) => onChange(Number(v))}
+        disabled={disabled}
+      >
+        <SelectTrigger id={id} aria-label={ariaLabel} disabled={disabled}>
+          <SelectValue placeholder="口座を選択してください" />
+        </SelectTrigger>
+        <SelectContent>
+          {accounts?.map((account) => (
+            <SelectItem key={account.account_id} value={String(account.account_id)}>
+              {account.name}（{formatNisaType(account.nisa_type)}）
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
 export default function TransactionImport() {
+  const { data: accounts } = useSWR(SWR_KEYS.accounts, getAccounts)
+
   const buildErrorItems = (errors: string[]) => {
     const counts = new Map<string, number>()
     return errors.map((message) => {
@@ -32,14 +79,18 @@ export default function TransactionImport() {
     })
   }
 
-  // 取引履歴インポート用ステート
+  // 取引履歴インポート用ステート（初期値は未選択にして取り違えを防止）
+  const [txAccountId, setTxAccountId] = useState<number | null>(null)
+  const [txPreviewAccount, setTxPreviewAccount] = useState<{ id: number; name: string } | null>(null)
   const [txStep, setTxStep] = useState<Step>("upload")
   const [txIsLoading, setTxIsLoading] = useState(false)
   const [txPreviewData, setTxPreviewData] = useState<ImportPreviewResponse | null>(null)
   const [txError, setTxError] = useState<string | null>(null)
   const [txResult, setTxResult] = useState<{ created: number; failed: number; errors: string[] } | null>(null)
 
-  // 配当金インポート用ステート
+  // 配当金インポート用ステート（初期値は未選択にして取り違えを防止）
+  const [divAccountId, setDivAccountId] = useState<number | null>(null)
+  const [divPreviewAccount, setDivPreviewAccount] = useState<{ id: number; name: string } | null>(null)
   const [divStep, setDivStep] = useState<Step>("upload")
   const [divIsLoading, setDivIsLoading] = useState(false)
   const [divPreviewData, setDivPreviewData] = useState<DividendImportPreviewResponse | null>(null)
@@ -48,13 +99,25 @@ export default function TransactionImport() {
     null
   )
 
+  const txAccountName =
+    txPreviewAccount?.name ?? accounts?.find((a) => a.account_id === txAccountId)?.name ?? ""
+  const divAccountName =
+    divPreviewAccount?.name ?? accounts?.find((a) => a.account_id === divAccountId)?.name ?? ""
+
   // 取引履歴インポートハンドラー
   const handleTxFileSelect = async (file: File) => {
+    if (txAccountId === null) {
+      setTxError("取り込み先の口座を選択してください")
+      return
+    }
+    const targetAccountId = txAccountId
+    const targetAccountName = accounts?.find((a) => a.account_id === targetAccountId)?.name ?? ""
     setTxIsLoading(true)
     setTxError(null)
 
     try {
-      const response = await uploadCsvForPreview(file)
+      const response = await uploadCsvForPreview(file, targetAccountId)
+      setTxPreviewAccount({ id: targetAccountId, name: targetAccountName })
       setTxPreviewData(response)
       setTxStep("preview")
     } catch (err) {
@@ -65,7 +128,7 @@ export default function TransactionImport() {
   }
 
   const handleTxConfirm = async () => {
-    if (!txPreviewData || txPreviewData.new_transactions.length === 0) {
+    if (!txPreviewData || txPreviewData.new_transactions.length === 0 || txPreviewAccount === null) {
       return
     }
 
@@ -83,9 +146,10 @@ export default function TransactionImport() {
         fee: tx.fee,
         tax: tx.tax,
         transaction_date: tx.transaction_date,
+        settlement_date: tx.settlement_date,
       }))
 
-      const response = await confirmImport({ transactions })
+      const response = await confirmImport({ account_id: txPreviewAccount.id, transactions })
       setTxResult({
         created: response.created_count,
         failed: response.failed_count,
@@ -102,17 +166,25 @@ export default function TransactionImport() {
   const handleTxReset = () => {
     setTxStep("upload")
     setTxPreviewData(null)
+    setTxPreviewAccount(null)
     setTxError(null)
     setTxResult(null)
   }
 
   // 配当金インポートハンドラー
   const handleDivFileSelect = async (file: File) => {
+    if (divAccountId === null) {
+      setDivError("取り込み先の口座を選択してください")
+      return
+    }
+    const targetAccountId = divAccountId
+    const targetAccountName = accounts?.find((a) => a.account_id === targetAccountId)?.name ?? ""
     setDivIsLoading(true)
     setDivError(null)
 
     try {
-      const response = await uploadDividendCsvForPreview(file)
+      const response = await uploadDividendCsvForPreview(file, targetAccountId)
+      setDivPreviewAccount({ id: targetAccountId, name: targetAccountName })
       setDivPreviewData(response)
       setDivStep("preview")
     } catch (err) {
@@ -123,7 +195,7 @@ export default function TransactionImport() {
   }
 
   const handleDivConfirm = async () => {
-    if (!divPreviewData || divPreviewData.new_dividends.length === 0) {
+    if (!divPreviewData || divPreviewData.new_dividends.length === 0 || divPreviewAccount === null) {
       return
     }
 
@@ -136,11 +208,11 @@ export default function TransactionImport() {
         payment_date: div.payment_date,
         shares_owned: div.shares_owned,
         total_amount: div.total_amount,
-        tax: 0, // 提供スクリプトと同様に0として登録
+        tax: 0,
         fee: 0,
       }))
 
-      const response = await confirmDividendImport({ dividends })
+      const response = await confirmDividendImport({ account_id: divPreviewAccount.id, dividends })
       setDivResult({
         created: response.created_count,
         failed: response.failed_count,
@@ -157,6 +229,7 @@ export default function TransactionImport() {
   const handleDivReset = () => {
     setDivStep("upload")
     setDivPreviewData(null)
+    setDivPreviewAccount(null)
     setDivError(null)
     setDivResult(null)
   }
@@ -185,16 +258,25 @@ export default function TransactionImport() {
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Upload className="h-5 w-5" />
-                ステップ 1: ファイル選択
+                ステップ 1: 口座とファイルを選択
               </CardTitle>
               <CardDescription>
-                SBI証券からエクスポートした取引履歴CSVをアップロードしてください
+                取り込み先の口座を選択してから、SBI証券の取引履歴CSVをアップロードしてください
               </CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-4">
+              <AccountSelectField
+                id="tx-account-select"
+                ariaLabel="取引履歴の取り込み先口座"
+                accounts={accounts}
+                value={txAccountId}
+                onChange={setTxAccountId}
+                disabled={txIsLoading}
+              />
               <CsvUploadForm
                 onFileSelect={handleTxFileSelect}
                 isLoading={txIsLoading}
+                disabled={txAccountId === null}
                 inputId="transaction-csv-file"
               />
             </CardContent>
@@ -209,6 +291,10 @@ export default function TransactionImport() {
                 <CardDescription>以下の取引が登録されます。内容を確認してください。</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
+                <div className="rounded-lg border-2 border-primary/40 bg-primary/5 px-4 py-3 text-sm font-medium">
+                  取り込み先口座：<span className="text-base font-bold text-primary">{txAccountName}</span>
+                </div>
+
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 bg-muted rounded-lg">
                   <div>
                     <p className="text-sm text-muted-foreground">CSVの総取引数</p>
@@ -268,7 +354,7 @@ export default function TransactionImport() {
                 <CheckCircle2 className="h-5 w-5 text-green-600" />
                 ステップ 3: 完了
               </CardTitle>
-              <CardDescription>取引の登録が完了しました</CardDescription>
+              <CardDescription>{txAccountName} への取引登録が完了しました</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid grid-cols-2 gap-4 p-4 bg-muted rounded-lg">
@@ -331,16 +417,25 @@ export default function TransactionImport() {
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Upload className="h-5 w-5" />
-                ステップ 1: ファイル選択
+                ステップ 1: 口座とファイルを選択
               </CardTitle>
               <CardDescription>
-                SBI証券からエクスポートした配当金・分配金CSVをアップロードしてください
+                取り込み先の口座を選択してから、SBI証券の配当金・分配金CSVをアップロードしてください
               </CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-4">
+              <AccountSelectField
+                id="div-account-select"
+                ariaLabel="配当金の取り込み先口座"
+                accounts={accounts}
+                value={divAccountId}
+                onChange={setDivAccountId}
+                disabled={divIsLoading}
+              />
               <CsvUploadForm
                 onFileSelect={handleDivFileSelect}
                 isLoading={divIsLoading}
+                disabled={divAccountId === null}
                 inputId="dividend-csv-file"
               />
             </CardContent>
@@ -355,6 +450,10 @@ export default function TransactionImport() {
                 <CardDescription>以下の配当金が登録されます。内容を確認してください。</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
+                <div className="rounded-lg border-2 border-primary/40 bg-primary/5 px-4 py-3 text-sm font-medium">
+                  取り込み先口座：<span className="text-base font-bold text-primary">{divAccountName}</span>
+                </div>
+
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 bg-muted rounded-lg">
                   <div>
                     <p className="text-sm text-muted-foreground">CSVの総配当数</p>
@@ -412,7 +511,7 @@ export default function TransactionImport() {
                 <CheckCircle2 className="h-5 w-5 text-green-600" />
                 ステップ 3: 完了
               </CardTitle>
-              <CardDescription>配当金の登録が完了しました</CardDescription>
+              <CardDescription>{divAccountName} への配当金登録が完了しました</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid grid-cols-2 gap-4 p-4 bg-muted rounded-lg">

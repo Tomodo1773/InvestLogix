@@ -10,7 +10,12 @@ variable "image_uri" {
 
 variable "db_user" {
   type        = string
-  description = "Supabase 接続ユーザー名（プロジェクト固有）。"
+  description = "アプリの Supabase 接続ユーザー名。pooler 経由なので <ロール名>.<project-ref> の形になる。RLS を効かせるには postgres ではなく investlogix_app を使う。"
+}
+
+variable "db_password_secret" {
+  type        = string
+  description = "db_user のパスワードを入れた Secret Manager のシークレット名。db_user と必ず組で変える。"
 }
 
 variable "db_host" {

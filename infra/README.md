@@ -126,11 +126,66 @@ OpenTofu は Secret 値を管理しない。値の追加は gcloud で:
 
 ```bash
 read -rs VALUE && echo
-printf '%s' "$VALUE" | gcloud secrets versions add DB_PASSWORD --data-file=-
+printf '%s' "$VALUE" | gcloud secrets versions add <シークレット名> --data-file=-
 unset VALUE
 ```
 
 `:latest` 参照なので Cloud Run / Jobs の再 apply は不要（次回実行から新値が使われる）。
+
+## DBの接続ロール
+
+API・MCP・ジョブは、RLSを迂回できない `investlogix_app` でつなぐ。マイグレーションは `postgres` で行う。理由は [ADR 0006](../docs/adr/0006-app-database-role.md)。
+
+`TF_VAR_db_user` と `TF_VAR_db_password_secret` は必ず組で変える。pooler経由のユーザー名は、ロール名の後ろに `.<project-ref>` が付く。
+
+### `postgres` から切り替える
+
+土曜は週次ジョブがあるので避け、平日の7時（日次ジョブ）より後に行う。CDの実行中は `tofu apply` しない。
+
+1. `infra/.env` に `TF_VAR_db_password_secret="DB_PASSWORD"` を足す（この時点では接続先は変わらない）。
+2. 本番に `alembic upgrade head` を適用する。`postgres` はRLSを迂回するので、動作は変わらない。
+3. パスワードを作り、ロールに設定する。接続URLに埋め込むため英数字だけにする。SQL Editorに書くとDBのログに平文で残りうるので、`psql` の `\password` を使う。
+
+   ```bash
+   openssl rand -hex 32
+   docker run --rm -it postgres:16-alpine psql "host=<DB_HOST> port=5432 dbname=postgres user=postgres.<project-ref> sslmode=require"
+   ```
+   ```sql
+   \password investlogix_app
+   ALTER ROLE investlogix_app LOGIN;
+   ```
+4. 同じパスワードをSecret Managerに登録する。既存の `DB_PASSWORD` は、戻すときに使うので変更しない。
+
+   ```bash
+   gcloud secrets create DB_APP_PASSWORD --replication-policy=automatic
+   read -rs VALUE && echo
+   printf '%s' "$VALUE" | gcloud secrets versions add DB_APP_PASSWORD --data-file=-
+   unset VALUE
+   ```
+5. 新しいロールで `psql` につなぎ（`user=investlogix_app.<project-ref>`）、自分のIDなら取引が見え、存在しないIDなら0件になることを確かめる。設定漏れでも0件になるので、必ず両方を見る。
+
+   ```sql
+   BEGIN;
+   SELECT set_config('app.current_user_id', '1', true);
+   SELECT current_user, count(*) FROM transactions;
+   SELECT set_config('app.current_user_id', '999999', true);
+   SELECT count(*) FROM transactions;
+   ROLLBACK;
+   ```
+6. `infra/.env` の2行を `investlogix_app.<project-ref>` と `DB_APP_PASSWORD` に変え、読み込み直して `tofu plan` → `tofu apply`。
+7. Cloud Runの起動確認はDBへの接続を見ないため、すぐに自分で確かめる。画面とMCPを1回ずつ開き、日次ジョブを手で動かす。
+
+   ```bash
+   gcloud run jobs execute recalc-holdings --region=asia-northeast1 --wait
+   ```
+
+### `postgres` に戻す
+
+`infra/.env` の2行を `postgres.<project-ref>` と `DB_PASSWORD` に戻し、読み込み直して `tofu apply` する。DBは戻さなくてよい。
+
+Cloud Runのリビジョンを切り替えて戻すと、その後のCDの結果が配信されなくなるので使わない。
+
+戻す必要が無くなったら、`locals.tf` の `db_password_secrets` から `"DB_PASSWORD"` を外し、ランタイムSAが `postgres` のパスワードを読めないようにする。
 
 ## イメージのデプロイ
 

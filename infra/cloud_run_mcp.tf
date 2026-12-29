@@ -57,6 +57,15 @@ resource "google_cloud_run_v2_service" "mcp" {
         value = var.db_name
       }
       env {
+        name = "DB_PASSWORD"
+        value_source {
+          secret_key_ref {
+            secret  = data.google_secret_manager_secret.all[var.db_password_secret].secret_id
+            version = "latest"
+          }
+        }
+      }
+      env {
         name  = "CF_ACCESS_TEAM_DOMAIN"
         value = var.cf_access_team_domain
       }

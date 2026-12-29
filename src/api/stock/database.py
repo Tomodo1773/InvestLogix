@@ -174,17 +174,19 @@ async def get_db() -> AsyncGenerator[AsyncSession]:
 
 async def set_rls_user_id(session: AsyncSession, user_id: int) -> None:
     """
-    RLS用のuser_idをPostgreSQLセッション変数に設定する
+    RLS用のuser_idを、現在のトランザクションの間だけ有効な設定として渡す
     - session: データベースセッション
     - user_id: 設定するユーザーID
 
     NOTE:
     - asyncpgではSET文へのバインドパラメータ展開（`SET ... = $1`）が構文エラーになる。
     - `set_config` を使うと安全にバインド値を渡せる。
+    - commit / rollback で消える。接続が使い回されても、前の利用者のIDは残らない。
+      commit後に利用者のデータを読み書きするときは、もう一度呼ぶ。
     """
     from sqlalchemy import text
 
     await session.execute(
-        text("SELECT set_config('app.current_user_id', :uid, false)"),
+        text("SELECT set_config('app.current_user_id', :uid, true)"),
         {"uid": str(user_id)},
     )

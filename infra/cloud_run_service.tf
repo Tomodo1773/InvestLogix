@@ -59,6 +59,15 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "DB_NAME"
         value = var.db_name
       }
+      env {
+        name = "DB_PASSWORD"
+        value_source {
+          secret_key_ref {
+            secret  = data.google_secret_manager_secret.all[var.db_password_secret].secret_id
+            version = "latest"
+          }
+        }
+      }
 
       # Cloudflare Access の JWT 検証設定。秘密ではないが環境ごとに変わるため variable で注入する。
       # Cloud Run は *.run.app で直接叩けるので、この検証だけが未認証アクセスの防波堤になる。

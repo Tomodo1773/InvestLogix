@@ -234,7 +234,7 @@ class PortfolioService:
 
         performances = await calculate_weekly_performance(self.db, user_id)
         top_performers, bottom_performers = get_top_bottom_performers(performances, n=5)
-        # NullPool環境ではcommit後に別接続となりRLS設定が消えるため、返却用サマリーはcommit前に確定する
+        # RLS設定はcommitで消えるため、返却用サマリーはcommit前に確定する
         summary = await self.get_portfolio_summary(user_id, holdings=holdings)
 
         # 変動理由の生成は外部APIへの問い合わせで数分かかる。トランザクションを開いたまま

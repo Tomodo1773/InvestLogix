@@ -15,7 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from testcontainers.community.postgres import PostgresContainer
 
 from alembic import command
-from local.environment import APP_ROLE, as_app_role, create_app_role
+from local.environment import APP_ROLE, OWNER_ROLE, allow_app_login, as_role, create_owner_role
 from stock.app import app
 from stock.auth import get_access_identity
 from stock.cloudflare_access import AccessIdentity
@@ -77,12 +77,13 @@ def _migrate(database_url: URL) -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def template_database(base_connection_url: str) -> str:
-    """各テストのDBの複製元。所有者は本番の想定と同じ、RLSを迂回できないロールにする。"""
+    """各テストのDBの複製元。本番と同じく、所有者とアプリの接続ロールを分ける。"""
     admin_url = _admin_connection_url(base_connection_url)
-    create_app_role(admin_url)
+    create_owner_role(admin_url)
     with psycopg.connect(admin_url, autocommit=True) as conn:
-        conn.execute(f'CREATE DATABASE "{TEMPLATE_DB}" OWNER {APP_ROLE}')
-    _migrate(as_app_role(base_connection_url, TEMPLATE_DB))
+        conn.execute(f'CREATE DATABASE "{TEMPLATE_DB}" OWNER {OWNER_ROLE}')
+    _migrate(as_role(base_connection_url, OWNER_ROLE, TEMPLATE_DB))
+    allow_app_login(admin_url)
     return TEMPLATE_DB
 
 
@@ -97,7 +98,7 @@ def db_url(base_connection_url: str, template_database: str) -> Generator[str]:
     db_name = f"t_{uuid.uuid4().hex[:8]}"
 
     with psycopg.connect(admin_url, autocommit=True) as conn:
-        conn.execute(f'CREATE DATABASE "{db_name}" TEMPLATE "{template_database}" OWNER {APP_ROLE}')
+        conn.execute(f'CREATE DATABASE "{db_name}" TEMPLATE "{template_database}" OWNER {OWNER_ROLE}')
 
     try:
         yield _async_db_url(base_connection_url, db_name)
@@ -108,8 +109,8 @@ def db_url(base_connection_url: str, template_database: str) -> Generator[str]:
 
 @pytest.fixture
 def app_role_url(db_url: str) -> URL:
-    """db_url と同じDBへ、RLSを迂回できないロールでつなぐURL"""
-    return as_app_role(db_url, make_url(db_url).database)
+    """db_url と同じDBへ、本番のアプリと同じ、RLSを迂回できないロールでつなぐURL"""
+    return as_role(db_url, APP_ROLE, make_url(db_url).database)
 
 
 @pytest_asyncio.fixture

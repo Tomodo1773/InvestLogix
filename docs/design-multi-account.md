@@ -254,7 +254,7 @@ erDiagram
 - **`user_service.py`**：`create_user()` でデフォルト口座（`name="自分"`, `nisa_type="adult"`）を1件自動作成する際、`FORCE RLS` 下で管理者セッションの `app.current_user_id` と衝突しないよう、現在の `app.current_user_id` を退避 → `set_rls_user_id(db, db_user.user_id)` で新規ユーザーへ切替 → デフォルト口座 INSERT → 元の `app.current_user_id` へ復元する（`finally` で確実に復帰）
 - **`transaction_service.py` / `routes/transactions.py`**
   - `create_transaction`：`ensure_account_exists` → INSERT → `rebuild_position`（数量不足時は `InsufficientHoldingQuantityError` をキャッチして 400）
-  - **`confirm_csv_import`（および `confirm_dividend_csv_import`）**：1行ごとの処理ループ内を **`async with db.begin_nested():`**（SAVEPOINT）で囲み、例外時はその行だけを確実にロールバックする（数量不足の売却がセッションに残ってコミットされるのを防止。RLSはセッション単位 `set_config(..., false)` なのでSAVEPOINT後も維持される）
+  - **`confirm_csv_import`（および `confirm_dividend_csv_import`）**：1行ごとの処理ループ内を **`async with db.begin_nested():`**（SAVEPOINT）で囲み、例外時はその行だけを確実にロールバックする（数量不足の売却がセッションに残ってコミットされるのを防止。RLSの設定はトランザクション単位 `set_config(..., true)` で、SAVEPOINTまで戻しても維持される）
   - `list_transactions` / `monthly-summary` に `?account_id=` 追加（一覧には `Account.name` を JOIN、`yearly-summary` は今回対象外）。`include_unrealized_pl=True` の `TransactionWithPL` 手動 dict 生成にも `account_id`, `account_name`, `settlement_date` を必ず含める
   - `POST /transactions/import/preview`：`account_id: int = Form(...)` 必須。該当口座の既存取引のみで差分検出
   - `csv_import_service.py`：

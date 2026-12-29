@@ -24,11 +24,13 @@ from local.environment import (
     API_ROOT,
     APP_ROLE,
     LOCAL_EMAIL,
-    as_app_role,
+    OWNER_ROLE,
+    allow_app_login,
+    as_role,
     blocked_requests,
     child_command,
     child_environment,
-    create_app_role,
+    create_owner_role,
     run_child,
 )
 from stock.utils.datetime import now_jst
@@ -66,11 +68,12 @@ def _run_child_or_exit(env: dict[str, str], *args: str) -> None:
 
 def _create_database(postgres: PostgresContainer) -> dict[str, str]:
     base_url = postgres.get_connection_url(driver=None)
-    create_app_role(base_url)
+    create_owner_role(base_url)
     with psycopg.connect(base_url, autocommit=True) as conn:
-        conn.execute(f"CREATE DATABASE {DB_NAME} OWNER {APP_ROLE}")
-    env = child_environment(as_app_role(base_url, DB_NAME), OUTBOX)
-    _run_child_or_exit(env, "migrate")
+        conn.execute(f"CREATE DATABASE {DB_NAME} OWNER {OWNER_ROLE}")
+    _run_child_or_exit(child_environment(as_role(base_url, OWNER_ROLE, DB_NAME), OUTBOX), "migrate")
+    allow_app_login(base_url)
+    env = child_environment(as_role(base_url, APP_ROLE, DB_NAME), OUTBOX)
     _run_child_or_exit(env, "create-user", "local", LOCAL_EMAIL)
     _run_child_or_exit(
         env, "job", "reassign_account", "--user-id=1", "--create-account=長男:minor", "--apply"

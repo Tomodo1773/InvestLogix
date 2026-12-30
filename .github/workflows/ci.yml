@@ -11,6 +11,23 @@ permissions:
   contents: read
 
 jobs:
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check workflows with actionlint
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 -o "$archive" \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
+
   # リント・フォーマット（Biome）と、API・Webの型検査・未使用検出（tsc・knip）
   check:
     runs-on: ubuntu-latest
@@ -168,8 +185,8 @@ jobs:
 
   # 必須チェックに指定する名前。キャンセルやスキップも失敗にする
   build:
-    needs: [check, test, e2e, docker-smoke]
+    needs: [workflows, check, test, e2e, docker-smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ join(needs.*.result, ',') }}" = success,success,success,success
+      - run: test "${{ join(needs.*.result, ',') }}" = success,success,success,success,success

@@ -9,6 +9,8 @@ on:
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - "src/api/**"
+      # Dockerfile が lockfile の整合検査のためにコピーする
+      - "src/web/package.json"
       - ".github/workflows/api-cd.yml"
   workflow_dispatch:
 

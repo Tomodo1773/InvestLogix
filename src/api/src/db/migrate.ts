@@ -4,6 +4,8 @@ import type postgres from "postgres"
 
 const MIGRATIONS_DIR = fileURLToPath(new URL("../../migrations/", import.meta.url))
 const BASELINE = "0000_baseline.sql"
+/** ベースラインと同じスキーマになる旧Alembicの最新版 */
+const ALEMBIC_HEAD = "c7d8e9f0a1b2"
 
 /** 適用済みのマイグレーションを記録する表 */
 async function ensureMigrationsTable(sql: postgres.Sql) {
@@ -18,8 +20,17 @@ async function ensureMigrationsTable(sql: postgres.Sql) {
 /**
  * 旧Alembicで作った既存DB（本番）を、ベースライン適用済みとして記録する。切替後に1回だけ流す
  * テーブルには触れない。ベースラインは旧Alembicの最新版と同じスキーマなので、流し直さない
+ * 旧Alembicが最新版まで適用されていないDBに記録すると、足りない差分が二度と流れないため止める
  */
 export async function registerBaseline(sql: postgres.Sql) {
+  const [{ version }] = await sql`SELECT to_regclass('public.alembic_version') IS NOT NULL AS version`
+  const rows = version ? await sql`SELECT version_num FROM public.alembic_version` : []
+  const current = rows.map((r) => r.version_num).join(", ") || "なし"
+  if (current !== ALEMBIC_HEAD) {
+    throw new Error(
+      `旧Alembicの版が ${ALEMBIC_HEAD} ではありません（現在: ${current}）。ベースラインを記録できません`
+    )
+  }
   await ensureMigrationsTable(sql)
   await sql`INSERT INTO public.schema_migrations (filename) VALUES (${BASELINE}) ON CONFLICT DO NOTHING`
 }

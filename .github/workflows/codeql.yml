@@ -9,6 +9,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # paths-filter はPRの変更ファイルをAPIで取得する
+      pull-requests: read
     outputs:
       github: ${{ steps.changes.outputs.github }}
       typescript: ${{ steps.changes.outputs.typescript }}

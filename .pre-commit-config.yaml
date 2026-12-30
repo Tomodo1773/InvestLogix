@@ -1,5 +1,8 @@
+# 手動で `pre-commit run --all-files` するための設定（CIでは ci.yml の `pnpm run lint` が同じ検査をする）。
+# コミット時のフックは .githooks/pre-commit（指示ファイルの同期チェック）で、core.hooksPath を設定すると
+# `pre-commit install` は使えないため、両者は併用せずこちらは手動実行に限る。
 repos:
-  # リント・フォーマット（Biome）。設定はルートの biome.json、バージョンは pnpm-lock.yaml に従う
+  # リント・フォーマット（Biome）。設定はルートの biome.json、バージョンはルートの package.json に従う
   - repo: local
     hooks:
       - id: biome

@@ -210,9 +210,9 @@ API・MCP・ジョブは同じイメージで動く。MCP は環境変数 `APP_T
    ```
 4. `tofu plan` で実環境との差分が無いことを確かめてから `tofu apply`。そのあと PR をマージする。
 5. 画面・MCP（`list_holdings` / `get_price_history`）・`gcloud run jobs execute recalc-holdings --wait` を確かめる。
-6. `postgres` の接続情報を `DB_*` に入れて `node src/api/src/db/migrate.ts --baseline` を1回実行し、既存DBをベースライン適用済みとして記録する（テーブルには触れない）。安定したら `alembic_version` を消す。
+6. `postgres` の接続情報を `DB_*` に入れて `node src/api/src/db/migrate.ts --baseline` を1回実行し、既存DBをベースライン適用済みとして記録する（テーブルには触れない）。旧Alembicが最新版 `c7d8e9f0a1b2` まで適用されていないと（`alembic_version` が無い場合も）エラーで止まり、何も記録しない。その場合は旧Pythonの `alembic upgrade head` を済ませてからやり直す。安定したら `alembic_version` を消す。
 
-戻すときは手順3を、直前の Python イメージと `APP_MODULE=stock.mcp.app:app`・`--command=python --args=-m,stock.jobs.<job>` で逆に行い、`infra/` と PR を戻す。DB のスキーマは変えていないので戻さなくてよい。
+戻すときは手順3を、直前の Python イメージと `APP_MODULE=stock.mcp.app:app`・ジョブごとの `--command=python` で逆に行う。Pythonのモジュール名はジョブ名と違いアンダースコアなので取り違えない（`recalc-holdings` → `--args=-m,stock.jobs.recalc_holdings`、`update-and-notify` → `--args=-m,stock.jobs.update_and_notify`）。そのうえで`infra/` と PR を戻す。DB のスキーマは変えていないので戻さなくてよい。
 
 ## Artifact Registry の初回 import
 

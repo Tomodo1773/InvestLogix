@@ -1,13 +1,3 @@
-// Auth
-export interface User {
-  user_id: number
-  username: string
-  email: string
-  created_at: string
-  slack_user_id: string | null
-  is_admin: boolean
-}
-
 // Accounts
 type NisaType = "adult" | "minor"
 

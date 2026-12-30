@@ -1,3 +1,5 @@
+import type { AppType } from "@investlogix/api/rpc"
+import { hc } from "hono/client"
 import { mutate } from "swr"
 import { SWR_KEYS, withAccountQuery } from "./keys"
 import type {
@@ -23,13 +25,14 @@ import type {
   StockSplitCreate,
   Transaction,
   TransactionWithPL,
-  User,
   WeeklyPerformanceResponse,
 } from "./types"
 
-async function fetchJson<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(endpoint, options)
+// 画面と同じオリジンの相対パスで呼ぶ（Workerが /api/* をCloud Runへ転送する）
+const rpc = hc<AppType>("/")
 
+/** 401ならログイン状態を消し、それ以外の失敗は { detail } の文言で例外にする */
+async function ensureOk<R extends Response>(response: R): Promise<R> {
   if (response.status === 401) {
     mutate(SWR_KEYS.me, undefined, { revalidate: false })
     throw new Error("セッションの有効期限が切れました")
@@ -40,7 +43,11 @@ async function fetchJson<T>(endpoint: string, options: RequestInit = {}): Promis
     throw new Error(typeof error.detail === "string" ? error.detail : "An error occurred")
   }
 
-  return response.json()
+  return response
+}
+
+async function fetchJson<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  return (await ensureOk(await fetch(endpoint, options))).json()
 }
 
 async function sendJson<T>(endpoint: string, method: "POST" | "PUT", body: unknown): Promise<T> {
@@ -52,8 +59,8 @@ async function sendJson<T>(endpoint: string, method: "POST" | "PUT", body: unkno
 }
 
 // Auth APIs
-export async function getCurrentUser(): Promise<User> {
-  return fetchJson<User>("/api/v1/users/me")
+export async function getCurrentUser() {
+  return (await ensureOk(await rpc.api.v1.users.me.$get())).json()
 }
 
 // Account APIs

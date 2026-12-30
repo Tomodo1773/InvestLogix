@@ -1,0 +1,17 @@
+{
+  "name": "investlogix",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.15.1",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "lint": "biome ci .",
+    "check": "biome check --write . && pnpm -r check",
+    "test": "pnpm -r test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.4.10"
+  }
+}

@@ -75,7 +75,7 @@
   },
   "overrides": [
     {
-      "includes": ["src/api/src/**", "!src/api/src/config.ts"],
+      "includes": ["src/api/src/**", "!src/api/src/config.ts", "!src/api/src/local/**"],
       "linter": {
         "rules": {
           "style": {

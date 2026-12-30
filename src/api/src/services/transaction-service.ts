@@ -182,16 +182,17 @@ export async function parseCsvWithRates(content: Uint8Array) {
   const { transactions: parsed, errors } = parseCsvContent(content)
   // 為替が無くて除いた行も、CSVの件数には数える
   const totalCount = parsed.length
-  if (!parsed.some((t) => t.price === null)) return { parsed, errors, totalCount }
-
   let rates = new Map<string, number>()
-  try {
-    rates = await fetchUsdjpyDailyRates()
-  } catch (error) {
-    logger.warning("USD/JPY日次レート取得に失敗しました", {
-      action: "csv_preview",
-      error: errorMessage(error),
-    })
+  // 為替が要るのはドル決済の外貨建て取引があるときだけ
+  if (parsed.some((t) => t.price === null)) {
+    try {
+      rates = await fetchUsdjpyDailyRates()
+    } catch (error) {
+      logger.warning("USD/JPY日次レート取得に失敗しました", {
+        action: "csv_preview",
+        error: errorMessage(error),
+      })
+    }
   }
   const applied = applyUsdjpyRates(parsed, rates)
   return { parsed: applied.transactions, errors: [...errors, ...applied.errors], totalCount }

@@ -1,290 +1,32 @@
-// Accounts
-type NisaType = "adult" | "minor"
+/**
+ * 画面で使う応答の型。すべて API のルート定義から導いた client.ts の戻り値に名前を付けただけで、手書きしない
+ */
+import type * as client from "./client"
 
-export interface Account {
-  account_id: number
-  user_id: number
-  name: string
-  nisa_type: NisaType
-  created_at: string
-}
+type Data<F extends (...args: never[]) => Promise<unknown>> = Awaited<ReturnType<F>>
+type Item<F extends (...args: never[]) => Promise<unknown[]>> = Data<F>[number]
 
-export interface AccountNisaSummary {
-  account_id: number
-  account_name: string
-  nisa_type: NisaType
-  year: number
-  growth_used: number
-  accumulation_used: number
-  growth_limit: number
-  accumulation_limit: number
-}
+export type { PriceHistoryInterval } from "./client"
 
-// Portfolio
-export interface PortfolioSummary {
-  total_cost: number
-  total_market_value: number
-  total_unrealized_pl: number
-  total_unrealized_pl_percentage: number
-  total_realized_pl: number
-  total_dividend: number
-  total_pl: number
-  total_pl_percentage: number
-  holdings_by_market: Record<string, number>
-  holdings_by_currency: Record<string, number>
-}
-
-export interface PortfolioHistoryItem {
-  date: string
-  total_cost: number
-  total_market_value: number
-  total_unrealized_pl: number
-  total_unrealized_pl_percentage: number
-  total_realized_pl: number
-  total_dividend: number
-  total_pl: number
-  total_pl_percentage: number
-}
-
-export interface Holding {
-  symbol: string
-  quantity: number
-  average_cost: number
-  total_cost: number
-  current_price: number | null
-  current_price_usd: number | null
-  market_value: number | null
-  market_value_usd: number | null
-  realized_pl: number | null
-  total_dividend: number | null
-  unrealized_pl: number | null
-  unrealized_pl_percentage: number | null
-  total_pl: number | null
-  total_pl_percentage: number | null
-  user_id: number
-  last_updated: string
-  stock_name: string | null
-  market?: string | null
-  security_type: string | null
-  currency: string | null
-  country: "JP" | "US" | "OTHER" | null
-  sector_name: string | null
-  note: string | null
-  account_holdings: AccountHolding[]
-}
-
-interface AccountHolding {
-  account_id: number
-  account_name: string
-  account_type: AccountType
-  quantity: number
-}
-
-// Transactions
-export interface MonthlySummaryItem {
-  year: number
-  month: number
-  total_purchase: Record<string, number>
-}
-
-// Transactions
-type AccountType = "NISA(成長投資枠)" | "NISA(つみたて投資枠)" | "ジュニアNISA" | "旧NISA" | "特定"
-
-export interface Transaction {
-  symbol: string
-  account_id: number
-  account_name?: string | null
-  transaction_type: "buy" | "sell"
-  quantity: number
-  price: number
-  usd_price: number | null
-  adjusted_price: number | null
-  adjusted_quantity: number | null
-  account_type: AccountType
-  fee: number
-  tax: number
-  realized_pl: number | null
-  transaction_id: number
-  user_id: number
-  transaction_date: string
-  settlement_date?: string | null
-  stock_name: string | null
-}
-
-export interface TransactionWithPL extends Transaction {
-  unrealized_pl: number | null
-  unrealized_pl_percentage: number | null
-}
-
-// Dividends
-export interface Dividend {
-  symbol: string
-  account_id: number
-  account_name?: string | null
-  payment_date: string
-  shares_owned: number
-  total_amount: number
-  tax: number | null
-  fee: number | null
-  dividend_id: number
-  user_id: number
-  stock_name: string | null
-}
-
-export interface MonthlyDividendItem {
-  year: number
-  month: number
-  total_dividend: number
-}
-
-export interface DividendBySymbolItem {
-  symbol: string
-  stock_name: string
-  total_dividend: number
-}
-
-// Stocks
-type SecurityType = "STOCK" | "ETF" | "REIT" | "FUND"
-
-export interface Stock {
-  symbol: string
-  name: string
-  name_en: string | null
-  market: string
-  security_type: SecurityType
-  currency: string
-  last_updated: string
-}
-
-// Price History
-export type PriceHistoryInterval = "daily" | "weekly" | "monthly"
-
-export interface PriceDataPoint {
-  date: string
-  open: number
-  high: number
-  low: number
-  close: number
-  volume: number
-}
-
-export interface PriceHistoryResponse {
-  symbol: string
-  interval: string
-  data: PriceDataPoint[]
-}
-
-// Stock Splits
-export interface StockSplit {
-  split_id: number
-  user_id: number
-  symbol: string
-  split_date: string
-  split_ratio: number
-  created_at: string
-  stock_name: string | null
-}
-
-export interface StockSplitCreate {
-  symbol: string
-  /** 分割基準日（YYYY-MM-DD。JSTとして解釈される） */
-  split_date: string
-  /** 分割比率（分割前1株が分割後に何株になるか） */
-  split_ratio: number
-}
-
-// CSV Import
-export interface CsvTransactionPreview {
-  symbol: string
-  name: string
-  transaction_type: "buy" | "sell"
-  quantity: number
-  price: number
-  usd_price: number | null
-  account_type: AccountType
-  fee: number
-  tax: number
-  transaction_date: string
-  settlement_date: string | null
-}
-
-export interface ImportPreviewResponse {
-  new_transactions: CsvTransactionPreview[]
-  existing_count: number
-  csv_total_count: number
-  skipped_count: number
-  errors: string[]
-}
-
-export interface ImportConfirmRequest {
-  account_id: number
-  transactions: {
-    symbol: string
-    transaction_type: "buy" | "sell"
-    quantity: number
-    price: number
-    usd_price: number | null
-    account_type: AccountType
-    fee: number
-    tax: number
-    transaction_date: string
-    settlement_date: string | null
-  }[]
-}
-
-export interface ImportConfirmResponse {
-  created_count: number
-  failed_count: number
-  errors: string[]
-}
-
-// Dividend CSV Import
-export interface CsvDividendPreview {
-  symbol: string
-  name: string
-  payment_date: string
-  shares_owned: number
-  total_amount: number
-}
-
-export interface DividendImportPreviewResponse {
-  new_dividends: CsvDividendPreview[]
-  existing_count: number
-  csv_total_count: number
-  skipped_count: number
-  errors: string[]
-}
-
-export interface DividendImportConfirmRequest {
-  account_id: number
-  dividends: {
-    symbol: string
-    payment_date: string
-    shares_owned: number
-    total_amount: number
-    tax: number
-    fee: number
-  }[]
-}
-
-export interface DividendImportConfirmResponse {
-  created_count: number
-  failed_count: number
-  errors: string[]
-}
-
-// Weekly Performance
-export interface StockWeeklyPerformance {
-  symbol: string
-  name: string
-  latest_price: number
-  old_price: number
-  change_rate: number
-}
-
-export interface WeeklyPerformanceResponse {
-  top_performers: StockWeeklyPerformance[]
-  bottom_performers: StockWeeklyPerformance[]
-  all_performers: StockWeeklyPerformance[]
-  timestamp: string
-}
+export type Account = Item<typeof client.getAccounts>
+export type AccountNisaSummary = Item<typeof client.getAccountsNisaSummary>
+export type PortfolioSummary = Data<typeof client.getPortfolioSummary>
+export type PortfolioHistoryItem = Item<typeof client.getPortfolioHistory>
+export type WeeklyPerformanceResponse = Data<typeof client.getWeeklyPerformance>
+export type StockWeeklyPerformance = WeeklyPerformanceResponse["all_performers"][number]
+export type Holding = Item<typeof client.getHoldings>
+export type Transaction = Item<typeof client.getTransactions>
+/** 含み損益付きの一覧（含み損益の項目は include_unrealized_pl のときだけ付く） */
+export type TransactionWithPL = Item<typeof client.getTransactionsBySymbol>
+export type MonthlySummaryItem = Item<typeof client.getTransactionsMonthlySummary>
+export type Dividend = Item<typeof client.getDividends>
+export type MonthlyDividendItem = Item<typeof client.getDividendsMonthly>
+export type DividendBySymbolItem = Item<typeof client.getDividendAllocation>
+export type Stock = Item<typeof client.getStocks>
+export type PriceHistoryResponse = Data<typeof client.getPriceHistory>
+export type PriceDataPoint = PriceHistoryResponse["data"][number]
+export type StockSplit = Item<typeof client.getStockSplits>
+export type ImportPreviewResponse = Data<typeof client.uploadCsvForPreview>
+export type CsvTransactionPreview = ImportPreviewResponse["new_transactions"][number]
+export type DividendImportPreviewResponse = Data<typeof client.uploadDividendCsvForPreview>
+export type CsvDividendPreview = DividendImportPreviewResponse["new_dividends"][number]

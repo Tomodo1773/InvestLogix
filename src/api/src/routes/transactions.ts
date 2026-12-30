@@ -42,6 +42,14 @@ const listQuery = z.object({
   include_unrealized_pl: z.stringbool().default(false),
 })
 
+type TransactionListItem = Awaited<ReturnType<typeof listTransactions>>[number] &
+  Partial<
+    Pick<
+      Awaited<ReturnType<typeof listTransactionsWithPl>>[number],
+      "unrealized_pl" | "unrealized_pl_percentage"
+    >
+  >
+
 export const transactionsRoute = new Hono<AppEnv>({ strict: false })
   // 口座・銘柄が無ければ404、売却数量が足りなければ400（app.tsで変換する）
   .post("/", validate("json", transactionCreate), async (c) => {
@@ -52,13 +60,13 @@ export const transactionsRoute = new Hono<AppEnv>({ strict: false })
   .get("/", validate("query", listQuery), async (c) => {
     const { user_id } = c.get("user")
     const { symbol, account_id: accountId, include_unrealized_pl } = c.req.valid("query")
-    return c.json(
-      await withUserTransaction(user_id, (tx) =>
-        include_unrealized_pl && symbol
-          ? listTransactionsWithPl(tx, user_id, symbol, accountId)
-          : listTransactions(tx, user_id, { symbol, accountId })
-      )
+    // 含み損益は include_unrealized_pl のときだけ付く。RPCの型で両方の形を表せるよう省略可能として返す
+    const rows: TransactionListItem[] = await withUserTransaction(user_id, (tx) =>
+      include_unrealized_pl && symbol
+        ? listTransactionsWithPl(tx, user_id, symbol, accountId)
+        : listTransactions(tx, user_id, { symbol, accountId })
     )
+    return c.json(rows)
   })
   .get("/monthly-summary", validate("query", z.object({ account_id: intText.optional() })), async (c) => {
     const { user_id } = c.get("user")

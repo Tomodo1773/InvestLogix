@@ -29,7 +29,7 @@ function fetchTargetUsers(notificationUsersOnly: boolean) {
 }
 
 /** 対象の利用者全員に action を実行し、利用者単位の失敗数と失敗銘柄を返す */
-export async function runForEachUser(
+async function runForEachUser(
   jobName: string,
   action: UserAction,
   { notificationUsersOnly = false }: JobOptions = {}

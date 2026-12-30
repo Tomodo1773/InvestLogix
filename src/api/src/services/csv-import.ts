@@ -1,6 +1,7 @@
 /**
  * SBI証券からエクスポートした約定履歴CSVをパースし、既存の取引履歴との差分を検出する
  */
+import { accountType } from "../db/schema.ts"
 import { logger } from "../logger.ts"
 import { addDays, epochMicros, jstDate } from "../utils/datetime.ts"
 import { roundHalfEven } from "../utils/number.ts"
@@ -20,15 +21,22 @@ import {
 } from "./csv-utils.ts"
 import { InvalidRequestError } from "./errors.ts"
 
-/** CSVからパースされた取引データ */
-export type ParsedTransaction = {
+type AccountType = (typeof accountType.enumValues)[number]
+const isAccountType = (value: string): value is AccountType =>
+  (accountType.enumValues as readonly string[]).includes(value)
+
+/**
+ * CSVからパースされた取引データ
+ * - price: ドル決済の外貨建ては為替で補完するまで null。applyUsdjpyRates を通すと必ず入る
+ */
+export type ParsedTransaction<Price extends number | null = number | null> = {
   symbol: string
   name: string
   transaction_type: "買付" | "売却"
   quantity: number
-  price: number | null
+  price: Price
   usd_price: number | null
-  account_type: string
+  account_type: AccountType
   fee: number
   tax: number
   /** JSTの日時（ISO 8601） */
@@ -191,6 +199,9 @@ function parseTransactionRow(row: CsvRecord, isForeign: boolean): ParsedTransact
       ? requiredNumber(row["受渡金額/決済損益"], "受渡金額") / quantity
       : null
   const custody = (row.預り ?? "").replaceAll("/", "").trim()
+  const account = CUSTODY_ALIASES[custody] ?? custody
+  // 取引として登録できない預り区分は、確定時の422ではなくプレビューの時点で理由を示す
+  if (!isAccountType(account)) return `預り区分不明（${custody}）`
 
   return {
     symbol,
@@ -199,7 +210,7 @@ function parseTransactionRow(row: CsvRecord, isForeign: boolean): ParsedTransact
     quantity: roundHalfEven(quantity, 4),
     price: price === null ? null : roundHalfEven(price, 2),
     usd_price: usdPrice === null ? null : roundHalfEven(usdPrice, 4),
-    account_type: CUSTODY_ALIASES[custody] ?? custody,
+    account_type: account,
     fee: isForeign ? 0 : toNumber(row["手数料/諸経費等"]),
     tax: isForeign ? 0 : toNumber(row.税額),
     // SBI CSVの日付は日本時間の日付として扱う
@@ -216,13 +227,13 @@ function parseTransactionRow(row: CsvRecord, isForeign: boolean): ParsedTransact
 export function applyUsdjpyRates(
   parsed: ParsedTransaction[],
   ratesByDate: Map<string, number>
-): { transactions: ParsedTransaction[]; errors: string[] } {
-  const transactions: ParsedTransaction[] = []
+): { transactions: ParsedTransaction<number>[]; errors: string[] } {
+  const transactions: ParsedTransaction<number>[] = []
   const errors: string[] = []
 
   for (const tx of parsed) {
     if (tx.price !== null) {
-      transactions.push(tx)
+      transactions.push({ ...tx, price: tx.price })
       continue
     }
     if (tx.settlement_currency !== "米国ドル" || tx.usd_price === null) {
@@ -251,10 +262,10 @@ function findRateOnOrBefore(date: string, ratesByDate: Map<string, number>): num
  * パース済み取引と既存取引を比較して新規取引を抽出する
  * - 同口座・同日・同額の複数約定を潰さないよう、件数で差し引く
  */
-export function detectNewTransactions(
-  parsed: ParsedTransaction[],
+export function detectNewTransactions<T extends ParsedTransaction>(
+  parsed: T[],
   existing: ExistingTransaction[]
-): ParsedTransaction[] {
+): T[] {
   const existingKeys = existing.map((tx) =>
     transactionKey({
       ...tx,

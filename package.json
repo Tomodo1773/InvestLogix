@@ -9,7 +9,10 @@
   "scripts": {
     "lint": "biome ci .",
     "check": "biome check --write . && pnpm -r check",
-    "test": "pnpm -r test"
+    "test": "pnpm -r test",
+    "local:dev": "node src/api/src/local/cli.ts dev",
+    "local:job": "node src/api/src/local/cli.ts job",
+    "verify": "node src/api/src/local/cli.ts verify"
   },
   "devDependencies": {
     "@biomejs/biome": "2.4.10"

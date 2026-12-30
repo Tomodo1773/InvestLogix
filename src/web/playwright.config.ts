@@ -9,8 +9,8 @@ export default defineConfig({
   workers: 1,
   webServer: {
     // ビルドした画面を、本番と同じWorkerを通して配信する
-    // uvを挟むと、CIではSocket Firewallが先に終了し、サーバーの片付けが中断される
-    command: ".venv/bin/python -m local dev --built",
+    // pnpmを挟むと、CIではSocket Firewallが先に終了し、サーバーの片付けが中断されるため node で直接起動する
+    command: "node src/local/cli.ts dev --built",
     cwd: "../api",
     url: baseURL,
     timeout: 120_000,

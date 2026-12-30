@@ -17,7 +17,7 @@ const transaction: TransactionWithPL = {
   account_type: "NISA(成長投資枠)",
   fee: 10,
   tax: 5,
-  realized_pl: null,
+  realized_pl: 0,
   transaction_id: 1,
   user_id: 1,
   transaction_date: "2024-01-01T00:00:00+09:00",

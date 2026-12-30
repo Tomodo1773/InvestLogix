@@ -135,6 +135,16 @@ describe("parseCsvContent", () => {
     expect(errors[0]).toContain("形式外の取引")
   })
 
+  it("取引として登録できない預り区分の行をスキップする", () => {
+    const csv = `約定日,銘柄,銘柄コード,市場,取引,預り,課税,約定数量,約定単価,手数料/諸経費等,税額,受渡日,受渡金額/決済損益
+2024/01/30,テスト株式,1234,東証,株式現物買,一般,--,100,1000,0,0,2024/02/01,100000`
+
+    const { transactions, errors } = parseCsvContent(encode(csv))
+
+    expect(transactions).toEqual([])
+    expect(errors).toEqual(["スキップ: 預り区分不明（一般） - テスト株式"])
+  })
+
   describe("不正な値の行は取り込まず、理由を記録する", () => {
     const header =
       "約定日,銘柄,銘柄コード,市場,取引,預り,課税,約定数量,約定単価,手数料/諸経費等,税額,受渡日,受渡金額/決済損益"

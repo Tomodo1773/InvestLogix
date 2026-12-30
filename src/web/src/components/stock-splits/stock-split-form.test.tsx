@@ -27,7 +27,6 @@ describe("StockSplitForm", () => {
       split_date: "2024-06-01T00:00:00+09:00",
       split_ratio: 2,
       created_at: "2024-06-02T10:00:00+09:00",
-      stock_name: "トヨタ自動車",
     })
   })
 

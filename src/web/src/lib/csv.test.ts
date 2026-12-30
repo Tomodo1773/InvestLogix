@@ -20,7 +20,7 @@ const baseHolding: Holding = createHolding({
   total_pl_percentage: 25.75,
   last_updated: "2026-05-01T10:00:00+09:00",
   stock_name: "トヨタ自動車",
-  security_type: "stock",
+  security_type: "STOCK",
 })
 
 describe("escapeCsvField", () => {
@@ -122,7 +122,7 @@ describe("holdingsToCsv", () => {
       total_pl_percentage: null,
       realized_pl: null,
       total_dividend: null,
-      stock_name: null,
+      stock_name: "",
     }
     const csv = holdingsToCsv([holding])
     const lines = csv.replace(BOM, "").split("\r\n")

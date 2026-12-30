@@ -51,9 +51,9 @@ describe("transformHoldingsToTreemap", () => {
     expect(result[1].children).toHaveLength(2)
   })
 
-  it("country が null の銘柄は OTHER に集約される", () => {
+  it("country が OTHER でセクター不明の銘柄は、その他に集約される", () => {
     const holdings: Holding[] = [
-      createHolding({ symbol: "X1", country: null, sector_name: null, market_value: 100000 }),
+      createHolding({ symbol: "X1", country: "OTHER", sector_name: null, market_value: 100000 }),
     ]
     const result = transformHoldingsToTreemap(holdings, { country: "ALL", colorMetric: "weekly_change" })
     expect(result).toHaveLength(1)

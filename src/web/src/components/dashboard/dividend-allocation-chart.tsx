@@ -121,7 +121,7 @@ export function DividendAllocationChart({
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <CardTitle>銘柄別配当割合</CardTitle>
         <Select value={selectedPeriod} onValueChange={setSelectedPeriod}>
-          <SelectTrigger className="w-40">
+          <SelectTrigger className="w-40" aria-label="配当を集計する期間">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

@@ -22,10 +22,7 @@ export const portfolioRoute = new Hono<AppEnv>({ strict: false })
   .post("/summary", async (c) => {
     const { user_id } = c.get("user")
     return c.json(
-      await withUserTransaction(user_id, async (tx) => {
-        await createPortfolioHistory(tx, user_id)
-        return getPortfolioSummary(tx, user_id)
-      })
+      await withUserTransaction(user_id, async (tx) => (await createPortfolioHistory(tx, user_id)).summary)
     )
   })
   .get("/history", async (c) => {

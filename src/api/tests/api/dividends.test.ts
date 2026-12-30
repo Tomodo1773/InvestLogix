@@ -47,6 +47,7 @@ describe("POST /api/v1/dividends", () => {
     expect(await body(res)).toMatchObject({
       symbol: "8058",
       account_id: accountId,
+      stock_name: "三菱商事",
       account_name: "自分",
       payment_date: "2024-03-15T09:00:00+09:00",
       total_amount: 25000,
@@ -246,6 +247,32 @@ describe("配当金CSVの取込", () => {
     ])
     expect((await preview(child.account_id)).new_dividends).toEqual([])
     expect((await preview(accountId)).new_dividends).toHaveLength(2)
+  })
+
+  it("税と手数料の明示的な null を受け付け、そのまま保存すること", async () => {
+    const { accountId } = await authUser()
+
+    const res = await call("POST", "/api/v1/dividends/import/confirm", {
+      account_id: accountId,
+      dividends: [
+        {
+          symbol: "8058",
+          payment_date: "2024-03-15",
+          shares_owned: 100,
+          total_amount: 2500,
+          tax: null,
+          fee: null,
+        },
+      ],
+    })
+
+    expect(res.status).toBe(200)
+    expect(await body(res)).toEqual({ created_count: 1, failed_count: 0, errors: [] })
+    const [dividend] = await body(await call("GET", "/api/v1/dividends/"))
+    expect(dividend).toMatchObject({ total_amount: 2500, tax: null, fee: null })
+    expect(await body(await call("GET", "/api/v1/dividends/monthly"))).toEqual([
+      { year: 2024, month: 3, total_dividend: 2500 },
+    ])
   })
 
   it("見つからない銘柄の行だけを失敗にし、残りは登録すること", async () => {

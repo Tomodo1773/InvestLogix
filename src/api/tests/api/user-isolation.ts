@@ -8,6 +8,7 @@ import { authUser, body, call, createTransaction, trade } from "./fixtures.ts"
 
 // 利用者のデータを返すGET。増やしたらここにも足す
 const USER_ENDPOINTS = [
+  "/api/v1/users/me",
   "/api/v1/accounts/",
   "/api/v1/accounts/nisa-summary?year=2024",
   "/api/v1/holdings/",
@@ -37,7 +38,8 @@ async function registerAll(accountId: number, quantity: number, price: number) {
     account_id: accountId,
     payment_date: "2024-03-15T00:00:00+09:00",
     shares_owned: quantity,
-    total_amount: price,
+    // 利用者ごとに金額を変え、混ざれば配当の合計に出るようにする
+    total_amount: quantity * 10,
     tax: 0,
     fee: 0,
   })
@@ -66,6 +68,12 @@ export function itKeepsUsersIsolated() {
     const before = await snapshot()
     expect(before["/api/v1/holdings/"]).toMatchObject([{ quantity: 100 }])
     expect(before["/api/v1/accounts/nisa-summary?year=2024"]).toMatchObject([{ growth_used: 300000 }])
+    expect(before["/api/v1/users/me"]).toMatchObject({ username: "alice", email: "alice@example.com" })
+    expect(before["/api/v1/holdings/"]).toMatchObject([{ total_dividend: 1000 }])
+    expect(before["/api/v1/portfolio/summary"]).toMatchObject({ total_dividend: 1000 })
+    expect(before["/api/v1/portfolio/weekly-performance"]).toMatchObject({
+      all_performers: [{ symbol: "8058" }],
+    })
     for (const url of USER_ENDPOINTS) expect(before[url], url).not.toEqual([])
 
     const bob = await authUser("bob", "bob@example.com")

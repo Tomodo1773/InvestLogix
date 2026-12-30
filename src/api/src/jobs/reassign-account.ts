@@ -18,7 +18,6 @@ import { ensureAccountExists } from "../services/account-service.ts"
 import { InsufficientHoldingQuantityError } from "../services/errors.ts"
 import { rebuildPosition } from "../services/holding-service.ts"
 import { compareText } from "../utils/text.ts"
-import { isEntryPoint } from "./runner.ts"
 
 type NisaType = (typeof nisaType.enumValues)[number]
 type Dividend = typeof dividends.$inferSelect
@@ -277,14 +276,21 @@ function printReport(report: ReassignReport, applied: boolean) {
   console.log(lines.join("\n"))
 }
 
-const idList = (raw: string | undefined) =>
+/** 正の整数のID。1e2 や 1.5 のような Number() なら通ってしまう書き方を拒否する */
+function parseId(raw: string, option: string) {
+  if (!/^[1-9]\d*$/.test(raw)) throw new Error(`${option} には正の整数を指定してください: ${raw}`)
+  return Number(raw)
+}
+
+const idList = (raw: string | undefined, option: string) =>
   (raw ?? "")
     .split(",")
     .map((part) => part.trim())
     .filter(Boolean)
-    .map(Number)
+    .map((part) => parseId(part, option))
 
-const optionalInt = (raw: string | undefined) => (raw === undefined ? undefined : Number(raw))
+const optionalId = (raw: string | undefined, option: string) =>
+  raw === undefined ? undefined : parseId(raw, option)
 
 function parseAccountSpec(spec: string): [string, NisaType] {
   const separator = spec.lastIndexOf(":")
@@ -313,13 +319,13 @@ export async function runCli(args: string[]): Promise<number> {
     },
   })
   if (!values["user-id"]) throw new Error("--user-id は必須です")
-  const userId = Number(values["user-id"])
+  const userId = parseId(values["user-id"], "--user-id")
   const options: ReassignOptions = {
     createAccounts: (values["create-account"] ?? []).map(parseAccountSpec),
-    moveJuniorNisaTo: optionalInt(values["move-junior-nisa-to"]),
-    transactionIds: idList(values["transaction-ids"]),
-    dividendIds: idList(values["dividend-ids"]),
-    toAccountId: optionalInt(values["to-account-id"]),
+    moveJuniorNisaTo: optionalId(values["move-junior-nisa-to"], "--move-junior-nisa-to"),
+    transactionIds: idList(values["transaction-ids"], "--transaction-ids"),
+    dividendIds: idList(values["dividend-ids"], "--dividend-ids"),
+    toAccountId: optionalId(values["to-account-id"], "--to-account-id"),
   }
 
   let report: ReassignReport | undefined
@@ -341,7 +347,7 @@ export async function runCli(args: string[]): Promise<number> {
   return 0
 }
 
-if (isEntryPoint(import.meta.url)) {
+if (import.meta.main) {
   try {
     process.exitCode = await runCli(process.argv.slice(2))
   } catch (error) {

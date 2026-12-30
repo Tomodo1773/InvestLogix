@@ -91,6 +91,12 @@ describe("runReassign", () => {
 })
 
 describe("runCli", () => {
+  it.each(["1e2", "1.5", "-1", "0x10"])("IDに正の整数以外（%j）を指定すると拒否すること", async (raw) => {
+    await expect(
+      runCli(["--user-id", "1", "--transaction-ids", `1,${raw}`, "--to-account-id", "1"])
+    ).rejects.toThrow("--transaction-ids には正の整数を指定してください")
+  })
+
   it("既定の dry-run では何も保存せず、--apply で保存すること", async () => {
     const { userId } = await setupJuniorNisa()
     vi.spyOn(console, "log").mockImplementation(() => {})

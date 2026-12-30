@@ -63,6 +63,11 @@ export async function getPriceHistory(
   const end = todayJst()
   const fetchDaily = JP_MARKETS.includes(stock.market) ? fetchFromJquants : fetchUsPrices
   const daily = toDataPoints(await fetchDaily(symbol, start, end))
-  const data = { daily, weekly: aggregateToWeekly(daily), monthly: aggregateToMonthly(daily) }[interval]
+  const aggregate = {
+    daily: (rows: PriceDataPoint[]) => rows,
+    weekly: aggregateToWeekly,
+    monthly: aggregateToMonthly,
+  }
+  const data = aggregate[interval](daily)
   return { symbol, interval, data: data.slice(-limit) }
 }

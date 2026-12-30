@@ -5,7 +5,7 @@ import { holdings, stocks } from "../db/schema.ts"
 import { logger } from "../logger.ts"
 import type { StockWeeklyPerformance } from "../types.ts"
 import { roundHalfEven } from "../utils/number.ts"
-import { fetchStockPrices } from "./stock-price-fetcher.ts"
+import { getRecentPricesBySymbol } from "./price-history-repo.ts"
 
 type Stock = typeof stocks.$inferSelect
 
@@ -14,13 +14,6 @@ function hasDailyPrices({ currency, security_type }: Stock) {
   if (currency === "JPY") return ["STOCK", "ETF", "REIT"].includes(security_type)
   if (currency === "USD") return ["STOCK", "ETF"].includes(security_type)
   return false
-}
-
-/** [最新の終値, 5営業日前の終値]。米国株はドル建てのまま比べる。6営業日分が無ければ null */
-async function weeklyPrices(db: Executor, stock: Stock): Promise<[number, number] | null> {
-  const prices = await fetchStockPrices(db, stock, { daysBack: 14 })
-  if (prices.length < 6) return null
-  return [prices.at(-1)!.close, prices.at(-6)!.close]
 }
 
 /** 保有中（数量 > 0）の銘柄の週間騰落率。株価が足りない銘柄は除く */
@@ -34,11 +27,21 @@ export async function calculateWeeklyPerformance(
     .innerJoin(stocks, eq(holdings.symbol, stocks.symbol))
     .where(and(eq(holdings.user_id, userId), gt(holdings.quantity, 0)))
 
+  const targets = rows.map((r) => r.stock).filter(hasDailyPrices)
+  // 対象銘柄の2週間分をまとめて読む（営業日を確実に6日分取るため余裕を持たせる）
+  const pricesBySymbol = await getRecentPricesBySymbol(
+    db,
+    targets.map((s) => s.symbol),
+    14
+  )
+
   const performances: StockWeeklyPerformance[] = []
-  for (const { stock } of rows.filter((r) => hasDailyPrices(r.stock))) {
-    const prices = await weeklyPrices(db, stock)
-    if (!prices) continue
-    const [latest_price, old_price] = prices
+  for (const stock of targets) {
+    // 最新の終値と5営業日前の終値。米国株はドル建てのまま比べる
+    const prices = pricesBySymbol.get(stock.symbol) ?? []
+    if (prices.length < 6) continue
+    const latest_price = prices.at(-1)!.close
+    const old_price = prices.at(-6)!.close
     if (latest_price <= 0 || old_price <= 0) continue
     performances.push({
       symbol: stock.symbol,

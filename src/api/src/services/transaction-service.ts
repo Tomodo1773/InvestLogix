@@ -87,7 +87,8 @@ export async function listTransactions(
     )
     .orderBy(desc(transactions.transaction_date), desc(transactions.transaction_id))
     .$dynamic()
-  const rows = await (limit === undefined ? query : query.limit(limit))
+  if (limit !== undefined) query.limit(limit)
+  const rows = await query
   return rows.map(({ transaction, ...names }) => ({ ...transaction, ...names }))
 }
 

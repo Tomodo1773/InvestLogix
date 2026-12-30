@@ -81,6 +81,8 @@ export const external = {
   jpPrices: jquantsBars(JP_PRICE),
   usPrices: tiingoBars(US_PRICE),
   fxDaily: FX_DAILY as object,
+  // 設定するとSlackがHTTP 200のまま ok:false とこのエラーを返す
+  slackError: null as string | null,
   calls: { overview: [] as string[], search: [] as string[], slack: [] as SlackCall[] },
 }
 
@@ -143,6 +145,7 @@ export function useExternalApis() {
   route("https://slack.com", "/api/", (path, body) => {
     const call = { method: path.replace("/api/", ""), body: JSON.parse(body) }
     external.calls.slack.push(call)
+    if (external.slackError) return json({ ok: false, error: external.slackError })
     return json({ ok: true, channel: { id: `D_${call.body.users}` }, ts: "1" })
   })
 
@@ -152,6 +155,7 @@ export function useExternalApis() {
       jpPrices: jquantsBars(JP_PRICE),
       usPrices: tiingoBars(US_PRICE),
       fxDaily: FX_DAILY,
+      slackError: null,
       calls: { overview: [], search: [], slack: [] },
     })
     Object.assign(config, {

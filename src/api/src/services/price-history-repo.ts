@@ -2,7 +2,7 @@
  * 価格履歴テーブル(price_history)の薄いリポジトリ層
  * 外部APIは呼ばない。stock-price-fetcher.ts から DB 読み取り経路として利用される。
  */
-import { and, asc, desc, eq, gte, lt, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm"
 import type { Executor } from "../db/index.ts"
 import { priceHistory } from "../db/schema.ts"
 import { addDays, nowJst, todayJst } from "../utils/datetime.ts"
@@ -17,10 +17,21 @@ export type PriceRow = {
 }
 
 /** 直近 N カレンダー日分の価格を日付昇順で返す。該当が無ければ空配列 */
-export function getRecentPrices(db: Executor, symbol: string, daysBack: number): Promise<PriceRow[]> {
-  const threshold = addDays(todayJst(), -daysBack)
-  return db
+export async function getRecentPrices(db: Executor, symbol: string, daysBack: number): Promise<PriceRow[]> {
+  return (await getRecentPricesBySymbol(db, [symbol], daysBack)).get(symbol) ?? []
+}
+
+/** 複数銘柄の直近 N カレンダー日分の価格を1回のクエリで読み、銘柄ごとに日付昇順で返す */
+export async function getRecentPricesBySymbol(
+  db: Executor,
+  symbols: string[],
+  daysBack: number
+): Promise<Map<string, PriceRow[]>> {
+  const result = new Map<string, PriceRow[]>()
+  if (!symbols.length) return result
+  const rows = await db
     .select({
+      symbol: priceHistory.symbol,
       date: priceHistory.date,
       open: priceHistory.open,
       high: priceHistory.high,
@@ -29,8 +40,10 @@ export function getRecentPrices(db: Executor, symbol: string, daysBack: number):
       volume: priceHistory.volume,
     })
     .from(priceHistory)
-    .where(and(eq(priceHistory.symbol, symbol), gte(priceHistory.date, threshold)))
-    .orderBy(asc(priceHistory.date))
+    .where(and(inArray(priceHistory.symbol, symbols), gte(priceHistory.date, addDays(todayJst(), -daysBack))))
+    .orderBy(asc(priceHistory.symbol), asc(priceHistory.date))
+  for (const { symbol, ...row } of rows) result.set(symbol, [...(result.get(symbol) ?? []), row])
+  return result
 }
 
 /** 最新営業日の終値を返す。該当が無ければ null */

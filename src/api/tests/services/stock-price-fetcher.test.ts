@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeEach, expect, it } from "vitest"
 import { config } from "../../src/config.ts"
 import { stocks } from "../../src/db/schema.ts"
 import { getRecentPrices, upsertPrices } from "../../src/services/price-history-repo.ts"
-import { fetchStockPrices, latestClose, refreshPriceHistory } from "../../src/services/stock-price-fetcher.ts"
+import { fetchDailyPrices, fetchStockPrices, latestClose } from "../../src/services/stock-price-fetcher.ts"
 import { todayJst } from "../../src/utils/datetime.ts"
 import { httpMock, ownerDatabase, resetDatabase } from "../helpers.ts"
 
@@ -46,7 +46,7 @@ it("外部APIの値が欠けていたら、既存の株価を0で上書きしな
   await upsertPrices(db, "AAPL", [{ date: today, open: 1, high: 1, low: 1, close: 150, volume: 1 }])
   tiingoReplies([tiingoRow(null)])
 
-  await expect(refreshPriceHistory(db, usStock)).rejects.toThrow("数値として解釈できません")
+  await expect(fetchDailyPrices(usStock)).rejects.toThrow("数値として解釈できません")
 
   expect((await getRecentPrices(db, "AAPL", 1)).map((r) => r.close)).toEqual([150])
 })
@@ -59,7 +59,7 @@ it("外部APIの値が欠けていたら、既存の株価を0で上書きしな
     .intercept({ path: (path) => path.startsWith("/v2/equities/bars/daily") })
     .reply(200, { data: [{ Date: today, AdjO: 1, AdjH: 1, AdjL: 1, AdjC: null, AdjVo: 1 }] })
 
-  await expect(refreshPriceHistory(db, jpStock)).rejects.toThrow("数値として解釈できません")
+  await expect(fetchDailyPrices(jpStock)).rejects.toThrow("数値として解釈できません")
 
   expect((await getRecentPrices(db, "7203", 1)).map((r) => r.close)).toEqual([3000])
 })

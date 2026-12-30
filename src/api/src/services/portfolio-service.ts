@@ -1,7 +1,7 @@
 /** ポートフォリオ全体の集計・履歴の保存と、週次レポートの通知 */
 import { and, asc, desc, eq, isNull, lte, sql } from "drizzle-orm"
-import { type Database, db, type Executor, type Tx, withUserTransaction } from "../db/index.ts"
-import { dividends, portfolioHistory } from "../db/schema.ts"
+import { type Executor, type Tx, withUserTransaction } from "../db/index.ts"
+import { dividends, portfolioHistory, users } from "../db/schema.ts"
 import { logger } from "../logger.ts"
 import { nowJst } from "../utils/datetime.ts"
 import { listAccounts } from "./account-service.ts"
@@ -66,36 +66,40 @@ export async function getPortfolioSummary(tx: Executor, userId: number, accountI
   }
 }
 
-async function historyValues(tx: Executor, userId: number, accountId?: number): Promise<HistoryValues> {
-  const {
-    holdings_by_market: _,
-    holdings_by_currency: __,
-    ...values
-  } = await getPortfolioSummary(tx, userId, accountId)
+/** サマリーから履歴に保存する値（市場別・通貨別の内訳を除く） */
+function historyValues({
+  holdings_by_market: _,
+  holdings_by_currency: __,
+  ...values
+}: Awaited<ReturnType<typeof getPortfolioSummary>>): HistoryValues {
   return values
 }
 
-/** 現在の状態を、全口座合算と口座ごとのスナップショットとして同じ日時で保存する */
+/**
+ * 現在の状態を、全口座合算と口座ごとのスナップショットとして同じ日時で保存する
+ * 保存した行と全体のサマリーを返す（呼び出し元で集計し直さない）
+ */
 export async function createPortfolioHistory(tx: Tx, userId: number) {
   const date = nowJst()
+  const summary = await getPortfolioSummary(tx, userId)
   const accountList = await listAccounts(tx, userId)
   const rows: (HistoryValues & { account_id: number | null })[] = [
-    { account_id: null, ...(await historyValues(tx, userId)) },
+    { account_id: null, ...historyValues(summary) },
   ]
   for (const { account_id } of accountList) {
-    rows.push({ account_id, ...(await historyValues(tx, userId, account_id)) })
+    rows.push({ account_id, ...historyValues(await getPortfolioSummary(tx, userId, account_id)) })
   }
-  const [overall] = await tx
+  const [history] = await tx
     .insert(portfolioHistory)
     .values(rows.map((row) => ({ ...row, user_id: userId, date })))
     .returning()
   logger.info("PortfolioHistoryを登録しました", {
     action: "create",
     user_id: userId,
-    history_id: overall.history_id,
+    history_id: history.history_id,
     account_snapshots: accountList.length,
   })
-  return overall
+  return { history, summary }
 }
 
 /** 全口座合算の履歴（日付の古い順） */
@@ -127,42 +131,44 @@ async function previousWeekHistory(tx: Executor, userId: number) {
 
 /**
  * 全銘柄の損益を作り直して履歴を保存し、資産サマリ・週間騰落ランキング・AI解説をSlackへ1通で送る
- * - 変動理由の生成は外部APIで数分かかる。その前にトランザクションを確定させ、DB接続を手放す
+ * - 変動理由の生成（数分かかる）とSlackへの送信は外部の待ちなので、その前にトランザクションを確定させてDB接続を手放す
  */
-export async function updateAndNotify(userId: number, database: Database = db) {
-  const prepared = await withUserTransaction(
-    userId,
-    async (tx) => {
-      await updateAllHoldingsPl(tx, userId)
-      const current = await createPortfolioHistory(tx, userId)
-      const previous = await previousWeekHistory(tx, userId)
-      const performers = getTopBottomPerformers(await calculateWeeklyPerformance(tx, userId))
-      return {
-        performers,
-        summary: await getPortfolioSummary(tx, userId),
-        portfolio: {
-          total_cost: current.total_cost,
-          total_market_value: current.total_market_value,
-          total_pl: current.total_pl,
-          total_pl_percentage: current.total_pl_percentage,
-          total_realized_pl: current.total_realized_pl,
-          total_dividend: current.total_dividend,
-          weekly_change: previous ? current.total_pl - previous.total_pl : null,
-          // レポートの対象期間を「前週の基準日 → 当日」で表示する
-          previous_date: previous?.date ?? null,
-        },
-      }
-    },
-    database
-  )
+export async function updateAndNotify(userId: number) {
+  const prepared = await withUserTransaction(userId, async (tx) => {
+    await updateAllHoldingsPl(tx, userId)
+    const { history: current, summary } = await createPortfolioHistory(tx, userId)
+    const previous = await previousWeekHistory(tx, userId)
+    const [user] = await tx
+      .select({ slack_user_id: users.slack_user_id })
+      .from(users)
+      .where(eq(users.user_id, userId))
+    return {
+      summary,
+      slackUserId: user?.slack_user_id ?? null,
+      performers: getTopBottomPerformers(await calculateWeeklyPerformance(tx, userId)),
+      portfolio: {
+        total_cost: current.total_cost,
+        total_market_value: current.total_market_value,
+        total_pl: current.total_pl,
+        total_pl_percentage: current.total_pl_percentage,
+        total_realized_pl: current.total_realized_pl,
+        total_dividend: current.total_dividend,
+        weekly_change: previous ? current.total_pl - previous.total_pl : null,
+        // レポートの対象期間を「前週の基準日 → 当日」で表示する
+        previous_date: previous?.date ?? null,
+      },
+    }
+  })
 
   const { top, bottom } = prepared.performers
   const sections = await generateChangeReasons(top, bottom)
-  // 通知先は users から読むため、RLSを設定した短いトランザクションで送る
-  const notificationSent = await withUserTransaction(
+  const notificationSent = await sendWeeklySummaryNotification(
+    prepared.slackUserId,
     userId,
-    (tx) => sendWeeklySummaryNotification(tx, userId, prepared.portfolio, top, bottom, sections),
-    database
+    prepared.portfolio,
+    top,
+    bottom,
+    sections
   )
 
   logger.info("Portfolioを更新しました", {

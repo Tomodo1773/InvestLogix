@@ -4,7 +4,6 @@
  * - 利用者単位の失敗、または銘柄単位の失敗が1件でもあれば終了コード1にする
  * - トランザクションは各ジョブの処理が持つ（外部APIを待つ間にDB接続を占有しないため）
  */
-import { pathToFileURL } from "node:url"
 import { isNotNull } from "drizzle-orm"
 import type { User } from "../auth/user-context.ts"
 import { client, db } from "../db/index.ts"
@@ -83,11 +82,6 @@ export function logSummary(
     failed_symbols_omitted: Math.max(0, sorted.length - MAX_FAILED_SYMBOLS_IN_LOG),
     failed_symbols: sorted.slice(0, MAX_FAILED_SYMBOLS_IN_LOG),
   })
-}
-
-/** このファイルが `node src/jobs/<job>.ts` で直接起動されたか */
-export function isEntryPoint(moduleUrl: string) {
-  return process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === moduleUrl
 }
 
 /**

@@ -4,7 +4,7 @@
  */
 import type { User } from "../auth/user-context.ts"
 import { updateAndNotify } from "../services/portfolio-service.ts"
-import { isEntryPoint, type JobActionResult, runJob } from "./runner.ts"
+import { type JobActionResult, runJob } from "./runner.ts"
 
 export async function updateAndNotifyUser(user: User): Promise<JobActionResult> {
   // 変動理由の生成（OpenAI）を待つ前に、updateAndNotify がトランザクションを閉じて接続を手放す
@@ -12,6 +12,6 @@ export async function updateAndNotifyUser(user: User): Promise<JobActionResult> 
   return { succeeded: notification_sent }
 }
 
-if (isEntryPoint(import.meta.url)) {
+if (import.meta.main) {
   await runJob("update_and_notify", updateAndNotifyUser, { notificationUsersOnly: true })
 }

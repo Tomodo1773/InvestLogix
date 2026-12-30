@@ -1,8 +1,5 @@
 /** 週次レポートをSlack Block Kitに組み立て、SlackアプリとのDMへ送る */
-import { eq } from "drizzle-orm"
 import { config } from "../config.ts"
-import type { Executor } from "../db/index.ts"
-import { users } from "../db/schema.ts"
 import { errorMessage, logger } from "../logger.ts"
 import type { StockWeeklyPerformance } from "../types.ts"
 import { jstDate, todayJst } from "../utils/datetime.ts"
@@ -42,15 +39,6 @@ export type WeeklyPortfolioSummary = {
 
 type Block = Record<string, unknown>
 type Cell = Record<string, unknown>
-
-/** ユーザーに登録されたSlack通知先を取得する。users はRLS対象なので、対象ユーザーのRLSを設定した接続を渡す */
-async function getSlackUserId(db: Executor, userId: number): Promise<string | null> {
-  const [user] = await db
-    .select({ slack_user_id: users.slack_user_id })
-    .from(users)
-    .where(eq(users.user_id, userId))
-  return user?.slack_user_id || null
-}
 
 /**
  * Slack mrkdwnで特別扱いされる文字をエスケープする
@@ -238,7 +226,7 @@ async function callSlackApi(
 
 /** 週次レポートをSlackアプリとのDMへ送信する。送れたら true */
 export async function sendWeeklySummaryNotification(
-  db: Executor,
+  slackUserId: string | null,
   userId: number,
   data: WeeklyPortfolioSummary,
   topPerformers: StockWeeklyPerformance[],
@@ -251,7 +239,6 @@ export async function sendWeeklySummaryNotification(
     return false
   }
 
-  const slackUserId = await getSlackUserId(db, userId)
   if (!slackUserId) {
     logger.error("Slack User IDが設定されていません", { user_id: userId })
     return false

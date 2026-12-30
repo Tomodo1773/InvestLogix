@@ -60,21 +60,18 @@ export function latestClose(prices: PriceRow[]): number | null {
 }
 
 /**
- * 指定銘柄の直近 daysBack 日分の価格を外部APIから取得し price_history に upsert する
- * 日次バッチ用。FUND（投資信託）は日次バーが無いためスキップする。
- * 戻り値は upsert した件数。FUND や対象外通貨は 0
+ * 指定銘柄の直近 daysBack 日分の日足を外部APIから取得する（日次バッチ用。DBには触れない）
+ * 投資信託（FUND）と対象外の通貨は日足が無いため null
  */
-export async function refreshPriceHistory(
-  db: Executor,
+export async function fetchDailyPrices(
   stock: PricedStock & Pick<typeof stocks.$inferSelect, "security_type">,
   daysBack = 14
-): Promise<number> {
+): Promise<PriceRow[] | null> {
   const source = externalSource(stock.currency)
-  if (stock.security_type === "FUND" || !source) return 0
+  if (stock.security_type === "FUND" || !source) return null
 
   const [start, end] = getDateRangeForApi(daysBack)
-  const fetched = await source(stock.symbol, start, end)
-  return upsertPrices(db, stock.symbol, fetched)
+  return source(stock.symbol, start, end)
 }
 
 /** J-Quants 生レスポンス → PriceRow（調整済値を抽出）。値が欠けていれば例外（0として保存しない） */

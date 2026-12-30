@@ -22,7 +22,7 @@ export type DividendInput = Pick<
  */
 export async function createDividend(tx: Tx, userId: number, input: DividendInput) {
   const account = await ensureAccountExists(tx, userId, input.account_id)
-  await getOrCreateStock(tx, input.symbol)
+  const stock = await getOrCreateStock(tx, input.symbol)
 
   const [created] = await tx
     .insert(dividends)
@@ -41,7 +41,7 @@ export async function createDividend(tx: Tx, userId: number, input: DividendInpu
     symbol: input.symbol,
     dividend_id: created.dividend_id,
   })
-  return { ...created, account_name: account.name }
+  return { ...created, stock_name: stock.name, account_name: account.name }
 }
 
 /** 配当履歴（支払日の新しい順）。銘柄名と口座名を添える */
@@ -65,7 +65,8 @@ export async function listDividends(
     )
     .orderBy(desc(dividends.payment_date), desc(dividends.dividend_id))
     .$dynamic()
-  const rows = await (limit === undefined ? query : query.limit(limit))
+  if (limit !== undefined) query.limit(limit)
+  const rows = await query
   return rows.map(({ dividend, ...names }) => ({ ...dividend, ...names }))
 }
 

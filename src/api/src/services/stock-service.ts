@@ -7,7 +7,7 @@ import type { Executor, Tx } from "../db/index.ts"
 import { stockJpxDetails, stocks, stockUsDetails } from "../db/schema.ts"
 import { errorMessage, logger } from "../logger.ts"
 import { fetchUsStockOverview, fetchUsStockSearch } from "./alphavantage.ts"
-import { classifyFundCurrency } from "./classification.ts"
+import { getFundCurrency } from "./csv-utils.ts"
 import { StockNotFoundError } from "./errors.ts"
 import { fetchInvestmentTrustDetails } from "./investment-trust.ts"
 import { getCompanyInfo } from "./jquants.ts"
@@ -27,9 +27,21 @@ const isInvestmentTrust = (symbol: string) => /^JP[0-9A-Z]{10}$/.test(symbol)
 const isJapaneseStock = (symbol: string) => /^[0-9]{4}$/.test(symbol)
 const isUsStock = (symbol: string) => /^[A-Z]{1,5}$/.test(symbol)
 
-async function fetchInvestmentTrustAttributes(symbol: string): Promise<StockAttributes> {
+async function fetchInvestmentTrustAttributes(
+  symbol: string,
+  fallbackCurrency = "JPY"
+): Promise<StockAttributes> {
   const { name } = await fetchInvestmentTrustDetails(symbol)
-  const currency = await classifyFundCurrency(name)
+  const mappedCurrency = getFundCurrency(symbol)
+  if (!mappedCurrency) {
+    logger.warning("未登録の投資信託のため通貨をフォールバックします", {
+      action: "external_io",
+      symbol,
+      fund_name: name,
+      currency: fallbackCurrency,
+    })
+  }
+  const currency = mappedCurrency ?? fallbackCurrency
   return { stock: { name, name_en: "", market: "JPX", security_type: "FUND", currency } }
 }
 
@@ -84,8 +96,8 @@ async function fetchUsStockAttributes(symbol: string): Promise<StockAttributes> 
   return { stock: { name, name_en: name, market: match["4. region"], security_type: "ETF", currency: "USD" } }
 }
 
-function fetchStockAttributes(symbol: string): Promise<StockAttributes> {
-  if (isInvestmentTrust(symbol)) return fetchInvestmentTrustAttributes(symbol)
+function fetchStockAttributes(symbol: string, fallbackCurrency?: string): Promise<StockAttributes> {
+  if (isInvestmentTrust(symbol)) return fetchInvestmentTrustAttributes(symbol, fallbackCurrency)
   if (isJapaneseStock(symbol)) return fetchJapaneseStockAttributes(symbol)
   if (isUsStock(symbol)) return fetchUsStockAttributes(symbol)
   throw new StockNotFoundError(`Invalid stock symbol format: ${symbol}`)
@@ -142,8 +154,9 @@ export async function getOrCreateStock(tx: Tx, symbol: string): Promise<Stock> {
 
 /** 登録済みの銘柄を外部APIから取り直して更新する。未登録なら StockNotFoundError */
 export async function refreshStock(tx: Tx, symbol: string): Promise<Stock> {
-  if (!(await findStock(tx, symbol))) throw new StockNotFoundError(`Stock not found: ${symbol}`)
-  const stock = await saveStock(tx, symbol, await fetchStockAttributes(symbol))
+  const existing = await findStock(tx, symbol)
+  if (!existing) throw new StockNotFoundError(`Stock not found: ${symbol}`)
+  const stock = await saveStock(tx, symbol, await fetchStockAttributes(symbol, existing.currency))
   logger.info("Stockを更新しました", { action: "update", symbol })
   return stock
 }

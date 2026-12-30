@@ -1,17 +1,20 @@
 /**
- * 週次騰落率ランキングの「変動理由」を OpenAI gpt-5.4 + web 検索で生成する
- * Slack週次レポートに差し込むセクション別テキストを生成する。
+ * 週次騰落率ランキングの「変動理由」を Gemini 4 Neon + Google 検索グラウンディングで生成する
+ * Slack週次レポートに差し込むセクション別テキストと検索根拠を生成する。
  */
+import { GoogleGenAI, type GroundingMetadata, ThinkingLevel } from "@google/genai"
 import { config } from "../config.ts"
 import { errorMessage, logger } from "../logger.ts"
 import type { StockWeeklyPerformance } from "../types.ts"
-import { openaiClient } from "./openai-client.ts"
 
-const OPENAI_MODEL = "gpt-5.4"
-const REASONING_EFFORT = "medium"
+export const GEMINI_MODEL = "gemini-4-neon"
 const MAX_OVERVIEW_CHARS = 400
 const MAX_SECTION_CHARS = 450
-const REQUEST_TIMEOUT_MS = 300_000
+const MAX_SEARCH_QUERIES = 5
+const MAX_SOURCES = 6
+// Cloud Run HTTP上限（300秒）の内側に前後処理の余白を残すため、リトライ込みの上限を180秒に抑える
+const ATTEMPT_TIMEOUT_MS = 120_000
+const TOTAL_TIMEOUT_MS = 180_000
 
 const MARKER_MARKET = "===市場概況==="
 const MARKER_TOP = "===上昇解説==="
@@ -51,14 +54,22 @@ const CHANGE_REASON_SYSTEM_PROMPT =
   "- web検索で材料が確認できない銘柄について憶測は書かない。" +
   "地合いの影響として他銘柄とまとめて短く触れるにとどめる。"
 
-/** 変動理由を3セクションに分けて保持する */
+/** Google 検索グラウンディングで参照した Web ソース */
+export type GroundingSource = {
+  title: string
+  uri: string
+}
+
+/** 変動理由を3セクションと検索根拠に分けて保持する */
 export type ChangeReasonSections = {
   market_overview: string
   top_commentary: string
   bottom_commentary: string
+  search_queries: string[]
+  sources: GroundingSource[]
 }
 
-/** web_search由来のURL引用・Markdownリンク・裸URLを取り除く */
+/** web検索由来のURL引用・Markdownリンク・裸URLを取り除く */
 export function stripCitations(text: string): string {
   return text
     .replace(/\(\s*\[[^\]]*\]\([^)]*\)\s*\)/g, "")
@@ -115,7 +126,44 @@ export function parseSections(text: string): ChangeReasonSections | null {
     market_overview: trimToMaxChars(market, MAX_OVERVIEW_CHARS),
     top_commentary: trimToMaxChars(top, MAX_SECTION_CHARS),
     bottom_commentary: trimToMaxChars(bottom, MAX_SECTION_CHARS),
+    search_queries: [],
+    sources: [],
   }
+}
+
+/** GroundingMetadata から検索クエリと参照ソース（重複除去・件数制限済み）を抽出する */
+export function extractGrounding(metadata: GroundingMetadata | undefined): {
+  search_queries: string[]
+  sources: GroundingSource[]
+} {
+  const search_queries = [
+    ...new Set((metadata?.webSearchQueries ?? []).map((q) => q.trim()).filter(Boolean)),
+  ].slice(0, MAX_SEARCH_QUERIES)
+
+  const seenTitles = new Set<string>()
+  const sources: GroundingSource[] = []
+  for (const chunk of metadata?.groundingChunks ?? []) {
+    const uri = chunk.web?.uri?.trim()
+    if (!uri) continue
+    let parsed: URL
+    try {
+      parsed = new URL(uri)
+    } catch {
+      continue
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") continue
+
+    // Gemini API の groundingChunks[].web.title にはドメイン名が入ることが多いため、
+    // Slack フッターに同一サイト名が連打されないようタイトル単位で重複を畳む
+    const title = chunk.web?.title?.trim() || parsed.hostname
+    const titleKey = title.toLowerCase()
+    if (seenTitles.has(titleKey)) continue
+    seenTitles.add(titleKey)
+    sources.push({ title, uri })
+    if (sources.length >= MAX_SOURCES) break
+  }
+
+  return { search_queries, sources }
 }
 
 /**
@@ -126,8 +174,8 @@ export async function generateChangeReasons(
   topPerformers: StockWeeklyPerformance[],
   bottomPerformers: StockWeeklyPerformance[]
 ): Promise<ChangeReasonSections | null> {
-  if (!config.OPENAI_API_KEY) {
-    logger.warning("OPENAI_API_KEYが未設定のため変動理由生成をスキップします", { action: "external_io" })
+  if (!config.GEMINI_API_KEY) {
+    logger.warning("GEMINI_API_KEYが未設定のため変動理由生成をスキップします", { action: "external_io" })
     return null
   }
   if (!topPerformers.length && !bottomPerformers.length) {
@@ -136,25 +184,42 @@ export async function generateChangeReasons(
   }
 
   try {
-    logger.info("OpenAIに変動理由生成リクエストを送信します", {
+    logger.info("Geminiに変動理由生成リクエストを送信します", {
       action: "external_io",
-      model: OPENAI_MODEL,
+      model: GEMINI_MODEL,
       top: topPerformers.length,
       bottom: bottomPerformers.length,
     })
-    const response = await openaiClient().responses.create(
-      {
-        model: OPENAI_MODEL,
-        instructions: CHANGE_REASON_SYSTEM_PROMPT,
-        input: formatPerformersForPrompt(topPerformers, bottomPerformers),
-        reasoning: { effort: REASONING_EFFORT },
-        tools: [{ type: "web_search" }],
+    const client = new GoogleGenAI({
+      apiKey: config.GEMINI_API_KEY,
+      httpOptions: { timeout: ATTEMPT_TIMEOUT_MS, retryOptions: { attempts: 2 } },
+    })
+    const response = await client.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: formatPerformersForPrompt(topPerformers, bottomPerformers),
+      config: {
+        systemInstruction: CHANGE_REASON_SYSTEM_PROMPT,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+        tools: [{ googleSearch: {} }],
+        abortSignal: AbortSignal.timeout(TOTAL_TIMEOUT_MS),
       },
-      { timeout: REQUEST_TIMEOUT_MS }
-    )
-    const text = response.output_text
+    })
+    const candidate = response.candidates?.[0]
+    if (candidate?.finishReason && candidate.finishReason !== "STOP") {
+      logger.warning("Geminiレスポンスが通常終了しなかったため破棄します", {
+        action: "external_io",
+        finish_reason: candidate.finishReason,
+      })
+      return null
+    }
+    const text = response.text
     if (!text) {
-      logger.warning("OpenAIレスポンスの本文が空でした", { action: "external_io" })
+      logger.warning("Geminiレスポンスの本文が空でした", { action: "external_io" })
+      return null
+    }
+    const grounding = extractGrounding(candidate?.groundingMetadata)
+    if (!grounding.search_queries.length && !grounding.sources.length) {
+      logger.warning("Google検索の根拠が取得できなかったため解説を破棄します", { action: "external_io" })
       return null
     }
     const sections = parseSections(stripCitations(text))
@@ -162,13 +227,20 @@ export async function generateChangeReasons(
       logger.warning("変動理由のセクション分解に失敗", { action: "external_io" })
       return null
     }
+    const result: ChangeReasonSections = {
+      ...sections,
+      search_queries: grounding.search_queries,
+      sources: grounding.sources,
+    }
     logger.info("変動理由生成完了", {
       action: "external_io",
-      overview: sections.market_overview.length,
-      top: sections.top_commentary.length,
-      bottom: sections.bottom_commentary.length,
+      overview: result.market_overview.length,
+      top: result.top_commentary.length,
+      bottom: result.bottom_commentary.length,
+      search_queries: grounding.search_queries.length,
+      sources: grounding.sources.length,
     })
-    return sections
+    return result
   } catch (error) {
     logger.error("変動理由生成失敗", { action: "external_io", error: errorMessage(error) })
     return null

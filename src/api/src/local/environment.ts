@@ -15,7 +15,7 @@ const API_KEYS = [
   "JQUANTS_API_KEY",
   "ALPHAVANTAGE_API_KEY",
   "TIINGO_API_KEY",
-  "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
   "SLACK_BOT_TOKEN",
 ]
 const PRELOAD = pathToFileURL(fileURLToPath(new URL("./preload.ts", import.meta.url))).href

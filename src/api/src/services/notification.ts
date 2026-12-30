@@ -8,6 +8,8 @@ import type { ChangeReasonSections } from "./change-reason.ts"
 const SLACK_OPEN_DM_URL = "https://slack.com/api/conversations.open"
 const SLACK_POST_MESSAGE_URL = "https://slack.com/api/chat.postMessage"
 const SLACK_REQUEST_TIMEOUT_MS = 30_000
+// Slack context ブロックの mrkdwn テキスト上限は 3,000 文字。余裕を持って上限内に収める
+const MAX_FOOTER_CHARS = 2_800
 
 /** 変動理由の生成に失敗したときにレポートへ差し込む注記 */
 export const AI_UNAVAILABLE_NOTICE =
@@ -47,6 +49,49 @@ type Cell = Record<string, unknown>
  */
 function escapeMrkdwn(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+}
+
+/** Slack mrkdwnリンク `<url|label>` で構文を壊さないようURLとラベルを整形する */
+function slackLink(url: string, label: string): string {
+  const safeUrl = url.replaceAll("<", "%3C").replaceAll(">", "%3E").replaceAll("|", "%7C")
+  const safeLabel = escapeMrkdwn(label).replaceAll("|", "｜")
+  return `<${safeUrl}|${safeLabel}>`
+}
+
+/** プレフィックス付きリンク行を予算文字数内に収まる分だけ組み立てる */
+function buildLinkLine(prefix: string, links: string[], budget: number): string | null {
+  const accepted: string[] = []
+  let length = prefix.length
+  for (const link of links) {
+    const sep = accepted.length ? 3 : 0 // " · "
+    if (length + sep + link.length > budget) break
+    accepted.push(link)
+    length += sep + link.length
+  }
+  return accepted.length ? `${prefix}${accepted.join(" · ")}` : null
+}
+
+/** 検索クエリと参照サイトを小さいフッター（contextブロック）にまとめる */
+function groundingFooterBlock(sections: ChangeReasonSections): Block | null {
+  const rows: [string, string[]][] = [
+    [
+      "検索: ",
+      sections.search_queries.map((query) =>
+        slackLink(`https://www.google.com/search?q=${encodeURIComponent(query)}`, query)
+      ),
+    ],
+    ["参照: ", sections.sources.map((source) => slackLink(source.uri, source.title))],
+  ]
+  const lines: string[] = []
+  let remaining = MAX_FOOTER_CHARS
+  for (const [prefix, links] of rows) {
+    if (!links.length || remaining <= 0) continue
+    const line = buildLinkLine(prefix, links, remaining)
+    if (!line) continue
+    lines.push(line)
+    remaining -= line.length + 1 // "\n"
+  }
+  return lines.length ? { type: "context", elements: [{ type: "mrkdwn", text: lines.join("\n") }] } : null
 }
 
 function formatCurrency(value: number | null | undefined): string {
@@ -187,7 +232,11 @@ export function buildWeeklyReportBlocks(
   if (sections) blocks.push(commentaryBlock(sections.top_commentary))
 
   blocks.push(sectionTitle("下落ワースト5"), rankingBlock(bottomPerformers))
-  if (sections) blocks.push(commentaryBlock(sections.bottom_commentary))
+  if (sections) {
+    blocks.push(commentaryBlock(sections.bottom_commentary))
+    const footer = groundingFooterBlock(sections)
+    if (footer) blocks.push(footer)
+  }
 
   return blocks
 }
@@ -224,6 +273,11 @@ async function callSlackApi(
   return body
 }
 
+/** Slack通知を送る前提設定が揃っているか（AI呼び出し前の事前判定にも使う） */
+export function canSendSlackNotification(slackUserId: string | null): boolean {
+  return Boolean(config.SLACK_BOT_TOKEN && slackUserId)
+}
+
 /** 週次レポートをSlackアプリとのDMへ送信する。送れたら true */
 export async function sendWeeklySummaryNotification(
   slackUserId: string | null,
@@ -257,6 +311,8 @@ export async function sendWeeklySummaryNotification(
       channel: channelId,
       text: fallbackText(data.weekly_change ?? null),
       blocks: buildWeeklyReportBlocks(data, topPerformers, bottomPerformers, sections),
+      unfurl_links: false,
+      unfurl_media: false,
     })
   } catch (error) {
     logger.error("Slack通知の通信に失敗しました", { user_id: userId, error: errorMessage(error) })

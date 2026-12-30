@@ -7,7 +7,7 @@ import { updateAndNotify } from "../services/portfolio-service.ts"
 import { type JobActionResult, runJob } from "./runner.ts"
 
 export async function updateAndNotifyUser(user: User): Promise<JobActionResult> {
-  // 変動理由の生成（OpenAI）を待つ前に、updateAndNotify がトランザクションを閉じて接続を手放す
+  // 変動理由の生成（Gemini）を待つ前に、updateAndNotify がトランザクションを閉じて接続を手放す
   const { notification_sent, failed_symbols } = await updateAndNotify(user.user_id)
   return { succeeded: notification_sent, failedSymbols: failed_symbols }
 }

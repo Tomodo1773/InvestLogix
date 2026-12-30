@@ -2,6 +2,7 @@
  * 外部APIの代替応答（検証環境と、子プロセスで動かす結合テスト用）
  * ホストごとに応答を返す。null を返した通信は代替応答が無いものとして遮断する
  */
+import { GEMINI_MODEL } from "../services/change-reason.ts"
 import { addDays, todayJst } from "../utils/datetime.ts"
 import { roundHalfEven } from "../utils/number.ts"
 
@@ -127,28 +128,19 @@ const slack: Handler = (path, _, body) => {
     : { ok: false, error: "user_not_found" }
 }
 
-const openai: Handler = (path, _, body) => {
-  if (path !== "/v1/responses" || !body) return null
-  // 出力形式（text.format）の指定があるのは投資信託の通貨判定だけ
-  const text = "text" in body ? JSON.stringify({ currency: "USD" }) : CHANGE_REASONS
+const gemini: Handler = (path, _, body) => {
+  if (path !== `/v1/models/${GEMINI_MODEL}:generateContent` || !body) return null
   return {
-    id: "resp_local",
-    object: "response",
-    created_at: 0,
-    model: body.model,
-    status: "completed",
-    output: [
+    candidates: [
       {
-        type: "message",
-        id: "msg_local",
-        role: "assistant",
-        status: "completed",
-        content: [{ type: "output_text", text, annotations: [] }],
+        content: { role: "model", parts: [{ text: CHANGE_REASONS }] },
+        finishReason: "STOP",
+        groundingMetadata: {
+          webSearchQueries: ["日経平均 週間 動向"],
+          groundingChunks: [{ web: { title: "example.com", uri: "https://example.com/market" } }],
+        },
       },
     ],
-    parallel_tool_calls: false,
-    tool_choice: "auto",
-    tools: [],
   }
 }
 
@@ -159,5 +151,5 @@ export const HANDLERS: Record<string, { method: "GET" | "POST"; handle: Handler 
   "www.alphavantage.co": { method: "GET", handle: alphavantage },
   "developer.am.mufg.jp": { method: "GET", handle: mufgFund },
   "slack.com": { method: "POST", handle: slack },
-  "api.openai.com": { method: "POST", handle: openai },
+  "generativelanguage.googleapis.com": { method: "POST", handle: gemini },
 }

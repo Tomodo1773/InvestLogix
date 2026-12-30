@@ -5,23 +5,24 @@ import { parse } from "csv-parse/sync"
 import { parseFiniteNumber } from "../utils/number.ts"
 import { InvalidRequestError } from "./errors.ts"
 
-// 投資信託名からシンボルへのマッピング
-const FUND_SYMBOL_MAP: Record<string, string> = {
-  "eMAXIS Slim 全世界株式(オール・カントリー)": "JP90C000H1T1",
-  "eMAXIS Slim 新興国株式インデックス": "JP90C000F7H5",
-  "SBI・iシェアーズ・インド株式インデックス・ファンド": "JP90C000PZX1",
-  "SBI・V・S&P500インデックス・ファンド": "JP90C000J569",
-  "EXE-i グローバルサウス株式ファンド": "JP90C000Q3K5",
-  "eMAXIS Slim 国内株式(TOPIX)": "JP90C000ENA9",
-  "SBI・S・米国高配当株式ファンド(年4回決算型)": "JP90C000REE2",
-  "ＳＢＩ・Ｓ・米国高配当株式ファンド(年４回決算型)": "JP90C000REE2",
-  "ＳＢＩ・Ｓ・米国高配当株式ファンド（年４回決算型）": "JP90C000REE2",
-  "eMAXIS Neo 自動運転": "JP90C000HR52",
-  "SBI・ゼロ・オールカントリー・インデックス・ファンド": "JP90C000TE61",
-}
+// 既知の投資信託の正本（ISIN・主要投資対象の通貨エクスポージャー・SBI証券CSV上のファンド名）
+// 全角/半角の表記揺れは下の NFKC 正規化で吸収する
+const FUND_DEFINITIONS: readonly [symbol: string, currency: string, name: string][] = [
+  ["JP90C000H1T1", "USD", "eMAXIS Slim 全世界株式(オール・カントリー)"],
+  ["JP90C000F7H5", "USD", "eMAXIS Slim 新興国株式インデックス"],
+  ["JP90C000PZX1", "INR", "SBI・iシェアーズ・インド株式インデックス・ファンド"],
+  ["JP90C000J569", "USD", "SBI・V・S&P500インデックス・ファンド"],
+  ["JP90C000Q3K5", "USD", "EXE-i グローバルサウス株式ファンド"],
+  ["JP90C000ENA9", "JPY", "eMAXIS Slim 国内株式(TOPIX)"],
+  ["JP90C000REE2", "USD", "SBI・S・米国高配当株式ファンド(年4回決算型)"],
+  ["JP90C000HR52", "USD", "eMAXIS Neo 自動運転"],
+  ["JP90C000TE61", "USD", "SBI・ゼロ・オールカントリー・インデックス・ファンド"],
+]
 
-// Unicode正規化済みのマッピング。全角/半角の表記揺れを吸収する
-const NORMALIZED_FUND_MAP = new Map(Object.entries(FUND_SYMBOL_MAP).map(([k, v]) => [k.normalize("NFKC"), v]))
+const NORMALIZED_FUND_MAP = new Map(
+  FUND_DEFINITIONS.map(([symbol, , name]) => [name.normalize("NFKC"), symbol])
+)
+const FUND_CURRENCY_MAP = new Map(FUND_DEFINITIONS.map(([symbol, currency]) => [symbol, currency]))
 
 /** 値が空かどうか（SBIのCSVは空欄を "--" で表す） */
 export function isEmpty(val: unknown): boolean {
@@ -50,6 +51,11 @@ export function parseQuantity(val: unknown, isFund: boolean): number {
 /** ファンド名からシンボルを取得する。見つからなければ null */
 export function getFundSymbol(fundName: string | null | undefined): string | null {
   return NORMALIZED_FUND_MAP.get((fundName ?? "").normalize("NFKC")) ?? null
+}
+
+/** 投資信託のISINから通貨エクスポージャーを取得する。未登録なら null */
+export function getFundCurrency(symbol: string): string | null {
+  return FUND_CURRENCY_MAP.get(symbol) ?? null
 }
 
 /** 銘柄コードを決める。空ならファンド名から補完し、見つからなければ空文字 */

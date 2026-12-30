@@ -29,7 +29,11 @@ it("代替応答のある通信だけを通し、それ以外は失敗させて 
     { url: "https://api.jquants.com/v2/equities/master?code=8058", method: "POST", body: "{}" },
     { url: "https://api.tiingo.com/unknown" },
     { url: "https://developer.am.mufg.jp/other/JP90C000H1T1" },
-    { url: "https://api.openai.com/v1/responses", method: "POST", body: "not json" },
+    {
+      url: "https://generativelanguage.googleapis.com/v1/models/gemini-4-neon:generateContent",
+      method: "POST",
+      body: "not json",
+    },
     { url: "https://example.com/x" },
   ])
 
@@ -42,7 +46,11 @@ it("代替応答のある通信だけを通し、それ以外は失敗させて 
     { method: "POST", to: "api.jquants.com/v2/equities/master", blocked: true },
     { method: "GET", to: "api.tiingo.com/unknown", blocked: true },
     { method: "GET", to: "developer.am.mufg.jp/other/JP90C000H1T1", blocked: true },
-    { method: "POST", to: "api.openai.com/v1/responses", blocked: true },
+    {
+      method: "POST",
+      to: "generativelanguage.googleapis.com/v1/models/gemini-4-neon:generateContent",
+      blocked: true,
+    },
     { method: "GET", to: "example.com/x", blocked: true },
   ])
 })

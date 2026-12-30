@@ -24,6 +24,9 @@ mcpApp.all("/mcp", async (c) => {
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
   })
+  transport.onerror = (error) => {
+    logger.warning("MCPリクエストが拒否されました", { action: "mcp_request", error: errorMessage(error) })
+  }
   await server.connect(transport)
   return transport.handleRequest(c.req.raw)
 })

@@ -1,6 +1,6 @@
 /** 株式分割（stock_splits）の登録・一覧・削除。変更のたびに該当銘柄の調整値と保有を作り直す */
 import { and, desc, eq } from "drizzle-orm"
-import type { Executor } from "../db/index.ts"
+import type { Executor, Tx } from "../db/index.ts"
 import { stockSplits, stocks } from "../db/schema.ts"
 import { logger } from "../logger.ts"
 import { DuplicateStockSplitError, StockNotFoundError } from "./errors.ts"
@@ -13,31 +13,22 @@ type SplitInput = { symbol: string; split_date: string; split_ratio: number }
  * - 分割は取引のある銘柄に登録するものなので、未登録の銘柄は外部APIで登録せず StockNotFoundError
  * - 同じ銘柄・同じ基準日の重複は、調整値に比率が二重に掛かるため DuplicateStockSplitError
  */
-export async function createStockSplit(tx: Executor, userId: number, input: SplitInput) {
+export async function createStockSplit(tx: Tx, userId: number, input: SplitInput) {
   const [stock] = await tx
     .select({ symbol: stocks.symbol })
     .from(stocks)
     .where(eq(stocks.symbol, input.symbol))
   if (!stock) throw new StockNotFoundError(`Stock not found: ${input.symbol}`)
 
-  const [duplicate] = await tx
-    .select({ split_id: stockSplits.split_id })
-    .from(stockSplits)
-    .where(
-      and(
-        eq(stockSplits.user_id, userId),
-        eq(stockSplits.symbol, input.symbol),
-        eq(stockSplits.split_date, input.split_date)
-      )
-    )
-  if (duplicate) {
-    throw new DuplicateStockSplitError(`Stock split already registered: ${input.symbol} ${input.split_date}`)
-  }
-
+  // 同時に登録されても、UNIQUE (user_id, symbol, split_date) で片方だけが入る
   const [split] = await tx
     .insert(stockSplits)
     .values({ ...input, user_id: userId })
+    .onConflictDoNothing({ target: [stockSplits.user_id, stockSplits.symbol, stockSplits.split_date] })
     .returning()
+  if (!split) {
+    throw new DuplicateStockSplitError(`Stock split already registered: ${input.symbol} ${input.split_date}`)
+  }
   await rebuildPosition(tx, userId, input.symbol)
   logger.info("StockSplitを登録しました", {
     action: "create",
@@ -60,7 +51,7 @@ export async function listStockSplits(tx: Executor, userId: number, symbol?: str
 }
 
 /** 株式分割を削除し、調整値を作り直す。見つからなければ false */
-export async function deleteStockSplit(tx: Executor, userId: number, splitId: number): Promise<boolean> {
+export async function deleteStockSplit(tx: Tx, userId: number, splitId: number): Promise<boolean> {
   const [deleted] = await tx
     .delete(stockSplits)
     .where(and(eq(stockSplits.split_id, splitId), eq(stockSplits.user_id, userId)))

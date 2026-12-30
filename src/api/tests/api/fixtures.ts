@@ -6,7 +6,7 @@
 import { afterEach, beforeEach } from "vitest"
 import app from "../../src/app.ts"
 import { config } from "../../src/config.ts"
-import { fetchUsdjpyRate } from "../../src/services/alphavantage.ts"
+import { fetchUsdjpyDailyRates, fetchUsdjpyRate } from "../../src/services/alphavantage.ts"
 import { createUser } from "../../src/services/user-service.ts"
 import { addDays, todayJst } from "../../src/utils/datetime.ts"
 import { authenticateAs, httpMock } from "../helpers.ts"
@@ -34,6 +34,7 @@ const SYMBOL_SEARCH = {
     },
   ],
 }
+const FX_DAILY = { "Time Series FX (Daily)": { "2024-01-30": { "4. close": "147.5" } } }
 const COMPANY = {
   CoName: "三菱商事",
   CoNameEn: "Mitsubishi Corporation",
@@ -72,6 +73,7 @@ export const external = {
   overview: OVERVIEW as object,
   jpPrices: jquantsBars(JP_PRICE),
   usPrices: tiingoBars(US_PRICE),
+  fxDaily: FX_DAILY as object,
   calls: { overview: [] as string[], search: [] as string[] },
 }
 
@@ -93,7 +95,7 @@ function alphavantage(path: string) {
     case "CURRENCY_EXCHANGE_RATE":
       return json({ "Realtime Currency Exchange Rate": { "5. Exchange Rate": String(USDJPY) } })
     default:
-      return json({ "Time Series FX (Daily)": {} })
+      return json(external.fxDaily)
   }
 }
 
@@ -123,6 +125,7 @@ export function useExternalApis() {
       overview: OVERVIEW,
       jpPrices: jquantsBars(JP_PRICE),
       usPrices: tiingoBars(US_PRICE),
+      fxDaily: FX_DAILY,
       calls: { overview: [], search: [] },
     })
     Object.assign(config, {
@@ -132,6 +135,7 @@ export function useExternalApis() {
       OPENAI_API_KEY: "test",
     })
     fetchUsdjpyRate.clear()
+    fetchUsdjpyDailyRates.clear()
   })
   afterEach(() => {
     Object.assign(config, {
@@ -220,3 +224,11 @@ export const trade = (
   tax: "0.0",
   transaction_date,
 })
+
+/** CSVを口座IDと一緒にアップロードする（取引・配当の取込プレビュー） */
+export function uploadCsv(path: string, accountId: number, csv: string | Uint8Array<ArrayBuffer>) {
+  const form = new FormData()
+  form.append("account_id", String(accountId))
+  form.append("file", new File([csv], "import.csv", { type: "text/csv" }))
+  return app.request(path, { method: "POST", body: form })
+}

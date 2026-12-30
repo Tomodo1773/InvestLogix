@@ -140,3 +140,25 @@ describe("PUT /api/v1/stocks/:symbol", () => {
     expect(res.status).toBe(404)
   })
 })
+
+describe("外部APIの異常とDBの障害の区別", () => {
+  it("外部APIが値を返さなければ404にすること", async () => {
+    await authUser()
+    external.overview = { Information: "rate limit" }
+
+    const res = await call("POST", "/api/v1/stocks/", { symbol: "AAPL" })
+
+    expect(res.status).toBe(404)
+  })
+
+  it("DBへの保存に失敗したら、銘柄が無いことにせず500にすること", async () => {
+    await authUser()
+    // 銘柄名が列の長さを超え、DBが拒否する
+    external.overview = { Name: "x".repeat(200), Exchange: "NASDAQ", Sector: "Technology" }
+
+    const res = await call("POST", "/api/v1/stocks/", { symbol: "AAPL" })
+
+    expect(res.status).toBe(500)
+    expect(await body(res)).toEqual({ detail: "Internal Server Error" })
+  })
+})

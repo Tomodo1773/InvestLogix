@@ -3,7 +3,7 @@
  * 銘柄の属性は外部APIから取る（日本株: J-Quants、米国株: Alpha Vantage、投資信託: 運用会社API）
  */
 import { eq } from "drizzle-orm"
-import type { Executor } from "../db/index.ts"
+import type { Executor, Tx } from "../db/index.ts"
 import { stockJpxDetails, stocks, stockUsDetails } from "../db/schema.ts"
 import { errorMessage, logger } from "../logger.ts"
 import { fetchUsStockOverview, fetchUsStockSearch } from "./alphavantage.ts"
@@ -92,7 +92,7 @@ function fetchStockAttributes(symbol: string): Promise<StockAttributes> {
 }
 
 /** 銘柄と詳細を登録または上書きする */
-async function saveStock(tx: Executor, symbol: string, { stock, jpx, us }: StockAttributes): Promise<Stock> {
+async function saveStock(tx: Tx, symbol: string, { stock, jpx, us }: StockAttributes): Promise<Stock> {
   const [saved] = await tx
     .insert(stocks)
     .values({ symbol, ...stock })
@@ -122,23 +122,26 @@ async function findStock(tx: Executor, symbol: string): Promise<Stock | undefine
  * 銘柄を返す。未登録なら外部APIから属性を取って登録する
  * - 銘柄コードの形式が不正、または外部APIで見つからなければ StockNotFoundError
  */
-export async function getOrCreateStock(tx: Executor, symbol: string): Promise<Stock> {
+export async function getOrCreateStock(tx: Tx, symbol: string): Promise<Stock> {
   const existing = await findStock(tx, symbol)
   if (existing) return existing
 
+  // 外部APIの失敗だけを「銘柄が見つからない」として扱う。DBの失敗は500のまま返す
+  let attributes: StockAttributes
   try {
-    const stock = await saveStock(tx, symbol, await fetchStockAttributes(symbol))
-    logger.info("Stockを登録しました", { action: "create", symbol, security_type: stock.security_type })
-    return stock
+    attributes = await fetchStockAttributes(symbol)
   } catch (error) {
     logger.error("Stockの作成に失敗しました", { action: "create", symbol, error: errorMessage(error) })
     if (error instanceof StockNotFoundError) throw error
     throw new StockNotFoundError(`Failed to get stock information: ${symbol}`, { cause: error })
   }
+  const stock = await saveStock(tx, symbol, attributes)
+  logger.info("Stockを登録しました", { action: "create", symbol, security_type: stock.security_type })
+  return stock
 }
 
 /** 登録済みの銘柄を外部APIから取り直して更新する。未登録なら StockNotFoundError */
-export async function refreshStock(tx: Executor, symbol: string): Promise<Stock> {
+export async function refreshStock(tx: Tx, symbol: string): Promise<Stock> {
   if (!(await findStock(tx, symbol))) throw new StockNotFoundError(`Stock not found: ${symbol}`)
   const stock = await saveStock(tx, symbol, await fetchStockAttributes(symbol))
   logger.info("Stockを更新しました", { action: "update", symbol })
@@ -154,7 +157,7 @@ export function listStocks(tx: Executor, market?: string): Promise<Stock[]> {
 }
 
 /** 銘柄と日米の詳細を削除する。未登録なら false */
-export async function deleteStock(tx: Executor, symbol: string): Promise<boolean> {
+export async function deleteStock(tx: Tx, symbol: string): Promise<boolean> {
   await tx.delete(stockJpxDetails).where(eq(stockJpxDetails.symbol, symbol))
   await tx.delete(stockUsDetails).where(eq(stockUsDetails.symbol, symbol))
   const deleted = await tx

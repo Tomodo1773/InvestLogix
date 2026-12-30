@@ -1,6 +1,6 @@
 /** 取引（transactions）の登録・一覧・集計と、SBI証券CSVからの取込 */
 import { and, desc, eq, sql } from "drizzle-orm"
-import type { Executor } from "../db/index.ts"
+import type { Executor, Tx } from "../db/index.ts"
 import { accounts, stocks, transactions } from "../db/schema.ts"
 import { errorMessage, logger } from "../logger.ts"
 import { epochMicros } from "../utils/datetime.ts"
@@ -39,7 +39,7 @@ const emptyPurchase = () =>
  * - 口座が無ければ AccountNotFoundError、銘柄が無ければ StockNotFoundError
  * - 売却数量が足りなければ InsufficientHoldingQuantityError（呼び出し元のトランザクションごと取り消す）
  */
-export async function createTransaction(tx: Executor, userId: number, input: TransactionInput) {
+export async function createTransaction(tx: Tx, userId: number, input: TransactionInput) {
   const account = await ensureAccountExists(tx, userId, input.account_id)
   await getOrCreateStock(tx, input.symbol)
   await acquireSymbolLock(tx, userId, input.symbol)
@@ -54,7 +54,7 @@ export async function createTransaction(tx: Executor, userId: number, input: Tra
   const [created] = await tx
     .select()
     .from(transactions)
-    .where(eq(transactions.transaction_id, transaction_id))
+    .where(and(eq(transactions.user_id, userId), eq(transactions.transaction_id, transaction_id)))
   logger.info("Transactionに登録しました", {
     action: "create",
     user_id: userId,
@@ -136,14 +136,22 @@ export async function getMonthlySummary(tx: Executor, userId: number, accountId?
     .groupBy((f) => [f.year, f.month, f.account_type])
     .orderBy((f) => [f.year, f.month])
 
-  const summaries = new Map<string, { year: number; month: number; total_purchase: Record<string, number> }>()
+  return groupPurchases(rows, ({ year, month }) => ({ year, month }))
+}
+
+/**
+ * 期間（年または年月）ごとに、預り区分別の買付額を total_purchase へまとめる
+ * - 行は期間の昇順で並んでいること
+ */
+function groupPurchases<Row extends { account_type: AccountType; total: number }, Period extends object>(
+  rows: Row[],
+  periodOf: (row: Row) => Period
+) {
+  const summaries = new Map<string, Period & { total_purchase: Record<string, number> }>()
   for (const row of rows) {
-    const key = `${row.year}-${row.month}`
-    const summary = summaries.get(key) ?? {
-      year: row.year,
-      month: row.month,
-      total_purchase: emptyPurchase(),
-    }
+    const period = periodOf(row)
+    const key = JSON.stringify(period)
+    const summary = summaries.get(key) ?? { ...period, total_purchase: emptyPurchase() }
     summary.total_purchase[PURCHASE_KEYS[row.account_type]] = row.total
     summaries.set(key, summary)
   }
@@ -160,13 +168,7 @@ export async function getYearlySummary(tx: Executor, userId: number) {
     .groupBy((f) => [f.year, f.account_type])
     .orderBy((f) => [f.year])
 
-  const summaries = new Map<number, { year: number; total_purchase: Record<string, number> }>()
-  for (const row of rows) {
-    const summary = summaries.get(row.year) ?? { year: row.year, total_purchase: emptyPurchase() }
-    summary.total_purchase[PURCHASE_KEYS[row.account_type]] = row.total
-    summaries.set(row.year, summary)
-  }
-  return [...summaries.values()]
+  return groupPurchases(rows, ({ year }) => ({ year }))
 }
 
 /**
@@ -175,7 +177,9 @@ export async function getYearlySummary(tx: Executor, userId: number) {
  */
 export async function parseCsvWithRates(content: Uint8Array) {
   const { transactions: parsed, errors } = parseCsvContent(content)
-  if (!parsed.some((t) => t.price === null)) return { parsed, errors }
+  // 為替が無くて除いた行も、CSVの件数には数える
+  const totalCount = parsed.length
+  if (!parsed.some((t) => t.price === null)) return { parsed, errors, totalCount }
 
   let rates = new Map<string, number>()
   try {
@@ -187,7 +191,7 @@ export async function parseCsvWithRates(content: Uint8Array) {
     })
   }
   const applied = applyUsdjpyRates(parsed, rates)
-  return { parsed: applied.transactions, errors: [...errors, ...applied.errors] }
+  return { parsed: applied.transactions, errors: [...errors, ...applied.errors], totalCount }
 }
 
 /** CSV取込の差分プレビュー。指定口座の既存取引と突き合わせ、新しい取引だけを返す */
@@ -195,7 +199,7 @@ export async function previewCsvImport(
   tx: Executor,
   userId: number,
   accountId: number,
-  { parsed, errors }: Awaited<ReturnType<typeof parseCsvWithRates>>
+  { parsed, errors, totalCount }: Awaited<ReturnType<typeof parseCsvWithRates>>
 ) {
   const existing = await listTransactions(tx, userId, { accountId })
   const newTransactions = detectNewTransactions(parsed, existing)
@@ -205,7 +209,7 @@ export async function previewCsvImport(
     account_id: accountId,
     new_count: newTransactions.length,
     existing_count: existing.length,
-    csv_total_count: parsed.length,
+    csv_total_count: totalCount,
   })
   return {
     new_transactions: newTransactions.map(({ settlement_currency: _, transaction_type, ...t }) => ({
@@ -213,7 +217,7 @@ export async function previewCsvImport(
       transaction_type: transaction_type === "買付" ? ("buy" as const) : ("sell" as const),
     })),
     existing_count: existing.length,
-    csv_total_count: parsed.length,
+    csv_total_count: totalCount,
     skipped_count: errors.length,
     errors,
   }
@@ -225,7 +229,8 @@ function importErrorMessage(symbol: string, error: unknown) {
     return `登録失敗: ${symbol} - 保有なしの売却/数量不足などの理由で登録できませんでした`
   }
   if (error instanceof StockNotFoundError) return `銘柄が見つかりません: ${symbol}`
-  return `登録失敗: ${symbol} - ${errorMessage(error)}`
+  // DBの例外はSQLやパラメータを含むため、利用者には返さずログにだけ残す
+  return `登録失敗: ${symbol} - 予期しないエラーが発生しました`
 }
 
 /**
@@ -234,7 +239,7 @@ function importErrorMessage(symbol: string, error: unknown) {
  * - 同日売買で売却が先に処理されないよう、約定日時・買付優先の順で登録する
  */
 export async function confirmCsvImport(
-  tx: Executor,
+  tx: Tx,
   userId: number,
   accountId: number,
   items: Omit<TransactionInput, "account_id">[]

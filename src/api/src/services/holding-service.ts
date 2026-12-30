@@ -6,7 +6,7 @@
  * 口座別の一覧は保存せず、その口座の取引リプレイと holdings の現在値から都度組み立てる。
  */
 import { and, asc, eq, gt, inArray, type SQL, sql } from "drizzle-orm"
-import type { Executor } from "../db/index.ts"
+import type { Executor, Tx } from "../db/index.ts"
 import {
   accounts,
   dividends,
@@ -143,7 +143,7 @@ async function totalDividendAfterTax(tx: Executor, userId: number, symbol: strin
 }
 
 /** 同じ利用者・銘柄への同時更新を、トランザクションの終わりまで直列にする */
-export async function acquireSymbolLock(tx: Executor, userId: number, symbol: string) {
+export async function acquireSymbolLock(tx: Tx, userId: number, symbol: string) {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`holding:${userId}:${symbol}`}, 0))`)
 }
 
@@ -168,7 +168,7 @@ function applyStockSplits(txs: Transaction[], splits: { split_date: string; spli
 
 /** 分割の調整値と各取引の実現損益を、1回のUPDATEで書き戻す */
 async function writeTransactionResults(
-  tx: Executor,
+  tx: Tx,
   userId: number,
   txs: Transaction[],
   replay: PositionReplayResult
@@ -190,7 +190,7 @@ async function writeTransactionResults(
  * - 保有中で現在値が取れなければ前回の値を残し、priceFetchFailed を返す（上場廃止など）
  */
 async function saveHolding(
-  tx: Executor,
+  tx: Tx,
   userId: number,
   stock: Stock,
   previous: PriceState | undefined,
@@ -233,15 +233,16 @@ async function saveHolding(
 
 /**
  * 1銘柄の分割調整・時系列リプレイ・実現損益・保有情報をまとめて作り直す
+ * - 銘柄ロックを取ってから読むため、同じ銘柄への取引登録と競合しない
  * - 売却数量が足りなければ、書き込む前に InsufficientHoldingQuantityError
- * - 取引も保有も無い、または銘柄が未登録なら null
+ * - 取引も保有も無い、または銘柄が未登録なら null。表示用の保有は listHoldings で読む
  */
 export async function rebuildPosition(
-  tx: Executor,
+  tx: Tx,
   userId: number,
   symbol: string,
   { fallbackToExternal = false } = {}
-): Promise<HoldingView | null> {
+): Promise<{ priceFetchFailed: boolean } | null> {
   await acquireSymbolLock(tx, userId, symbol)
 
   const txs = await fetchSymbolTransactions(tx, userId, symbol)
@@ -262,71 +263,60 @@ export async function rebuildPosition(
   if (!stock) return null
 
   await writeTransactionResults(tx, userId, txs, replay)
-  await saveHolding(tx, userId, stock, previous, replay, fallbackToExternal)
-  const [holding] = await listHoldings(tx, userId, { symbol })
-  return holding
+  return saveHolding(tx, userId, stock, previous, replay, fallbackToExternal)
 }
 
 /**
  * 全保有銘柄の損益をDBの株価で作り直す（日次バッチ・再計算API）
+ * - 銘柄順に1つずつロックを取って読み直す。順序を固定し、取引登録とのデッドロックや古い値での上書きを防ぐ
  * - 数量が合わない銘柄と、保有中なのに現在値が取れなかった銘柄を failedSymbols で返す
  */
-export async function updateAllHoldingsPl(tx: Executor, userId: number) {
-  const rows = await tx
-    .select({
-      stock: stocks,
-      current_price: holdings.current_price,
-      current_price_usd: holdings.current_price_usd,
-    })
+export async function updateAllHoldingsPl(tx: Tx, userId: number) {
+  const symbols = await tx
+    .select({ symbol: holdings.symbol })
     .from(holdings)
-    .innerJoin(stocks, eq(holdings.symbol, stocks.symbol))
     .where(eq(holdings.user_id, userId))
-  const updated = new Set<string>()
+    .orderBy(asc(holdings.symbol))
+  const updatedSymbols: string[] = []
   const failed = new Set<string>()
 
-  for (const { stock, ...previous } of rows) {
+  for (const { symbol } of symbols) {
     try {
-      const txs = await fetchSymbolTransactions(tx, userId, stock.symbol)
-      const replay = replaySymbolTransactions(txs, stock.symbol)
-      await writeTransactionResults(tx, userId, txs, replay)
-      const { priceFetchFailed } = await saveHolding(tx, userId, stock, previous, replay, false)
-      updated.add(stock.symbol)
-      if (priceFetchFailed) failed.add(stock.symbol)
+      const result = await rebuildPosition(tx, userId, symbol)
+      if (!result) continue
+      updatedSymbols.push(symbol)
+      if (result.priceFetchFailed) failed.add(symbol)
     } catch (error) {
+      // 数量不足はリプレイ中（書き込み前）に投げるため、トランザクションはそのまま続けられる
       if (!(error instanceof InsufficientHoldingQuantityError)) throw error
       logger.error("保有数量不整合のため更新をスキップします", {
         action: "bulk_update",
         user_id: userId,
-        symbol: stock.symbol,
+        symbol,
         error: error.message,
       })
-      failed.add(stock.symbol)
+      failed.add(symbol)
     }
   }
 
   logger.info("Holdingsを更新しました", {
     action: "bulk_update",
     user_id: userId,
-    holdings: rows.length,
-    updated: updated.size,
+    holdings: symbols.length,
+    updated: updatedSymbols.length,
     failed_symbol_count: failed.size,
   })
-  return {
-    holdings: (await listHoldings(tx, userId)).filter((h) => updated.has(h.symbol)),
-    failedSymbols: [...failed].sort(compareText),
-  }
+  return { updatedSymbols, failedSymbols: [...failed].sort(compareText) }
 }
 
-/** 保有銘柄のメモ（投資意図）を更新する。保有していなければ undefined */
-export async function updateHoldingNote(tx: Executor, userId: number, symbol: string, note: string | null) {
+/** 保有銘柄のメモ（投資意図）を更新する。保有していなければ false */
+export async function updateHoldingNote(tx: Tx, userId: number, symbol: string, note: string | null) {
   const updated = await tx
     .update(holdings)
     .set({ note })
     .where(and(eq(holdings.user_id, userId), eq(holdings.symbol, symbol)))
     .returning({ symbol: holdings.symbol })
-  if (!updated.length) return undefined
-  const [holding] = await listHoldings(tx, userId, { symbol })
-  return holding
+  return updated.length > 0
 }
 
 /** holdings と銘柄の属性。国は投資信託ならOTHER、それ以外は通貨から決める */

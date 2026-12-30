@@ -130,7 +130,7 @@ describe("GET /api/v1/stock-splits", () => {
     expect(res.status).toBe(200)
     const data: { stock_name: string | null }[] = await body(res)
     expect(data).toHaveLength(2)
-    for (const item of data) expect(item.stock_name).not.toBeNull()
+    for (const item of data) expect(item.stock_name).toBe("三菱商事")
   })
 
   it("銘柄を指定すると、その銘柄の分割だけを返すこと", async () => {
@@ -142,7 +142,7 @@ describe("GET /api/v1/stock-splits", () => {
     const data = await body(res)
     expect(data).toHaveLength(1)
     expect(data[0]).toMatchObject({ symbol: "8058", split_ratio: 4 })
-    expect(data[0].stock_name).not.toBeNull()
+    expect(data[0].stock_name).toBe("三菱商事")
   })
 })
 
@@ -151,8 +151,7 @@ describe("DELETE /api/v1/stock-splits/:split_id", () => {
     await setupBuy()
     const { split_id } = await body(await split("8058", "2024-06-01T00:00:00", "4.0"))
     const before = await firstTransaction()
-    expect(before.adjusted_quantity).not.toBeNull()
-    expect(before.adjusted_price).not.toBeNull()
+    expect(before).toMatchObject({ adjusted_quantity: 400, adjusted_price: 2500 })
 
     const res = await call("DELETE", `/api/v1/stock-splits/${split_id}`)
 
@@ -167,5 +166,20 @@ describe("DELETE /api/v1/stock-splits/:split_id", () => {
 
     expect(res.status).toBe(404)
     expect((await body(res)).detail).toBe("指定された株式分割情報が見つかりません")
+  })
+})
+
+describe("同時登録", () => {
+  it("同じ分割が同時に送られても、1件だけ登録して片方は409にすること", async () => {
+    await setupBuy()
+
+    const responses = await Promise.all([
+      split("8058", "2024-06-01T00:00:00", "4.0"),
+      split("8058", "2024-06-01T00:00:00", "4.0"),
+    ])
+
+    expect(responses.map((r) => r.status).sort()).toEqual([201, 409])
+    expect(await body(await call("GET", "/api/v1/stock-splits/?symbol=8058"))).toHaveLength(1)
+    expect(await firstTransaction()).toMatchObject({ adjusted_quantity: 400, adjusted_price: 2500 })
   })
 })

@@ -33,15 +33,15 @@ describe("POST /api/v1/holdings/:symbol/recalculate", () => {
     expect(res.status).toBe(200)
     const data = await body(res)
     expect(data).toMatchObject({ symbol: "8058", quantity: 100 })
-    for (const key of [
-      "market_value",
-      "unrealized_pl",
-      "unrealized_pl_percentage",
-      "total_pl",
-      "total_pl_percentage",
-    ]) {
-      expect(data[key]).not.toBeNull()
-    }
+    // 取得単価と現在値がどちらも3000円
+    expect(data).toMatchObject({
+      current_price: 3000,
+      market_value: 300000,
+      unrealized_pl: 0,
+      unrealized_pl_percentage: 0,
+      total_pl: 0,
+      total_pl_percentage: 0,
+    })
     expect(data.account_holdings).toEqual([
       { account_id: accountId, account_name: "自分", account_type: "NISA(成長投資枠)", quantity: 100 },
     ])
@@ -56,15 +56,16 @@ describe("POST /api/v1/holdings/:symbol/recalculate", () => {
     expect(res.status).toBe(200)
     const data = await body(res)
     expect(data).toMatchObject({ symbol: "AAPL", quantity: 10 })
-    for (const key of [
-      "market_value",
-      "unrealized_pl",
-      "unrealized_pl_percentage",
-      "total_pl",
-      "total_pl_percentage",
-    ]) {
-      expect(data[key]).not.toBeNull()
-    }
+    // 240ドル × 150円 = 36000円。取得単価36054円との差 -54円 × 10株
+    expect(data).toMatchObject({
+      current_price: 36000,
+      current_price_usd: 240,
+      market_value: 360000,
+      market_value_usd: 2400,
+      unrealized_pl: -540,
+      unrealized_pl_percentage: expect.closeTo((-540 / 360540) * 100, 9),
+      total_pl: -540,
+    })
     expect(external.calls.overview).toEqual(["AAPL"])
   })
 
@@ -191,9 +192,7 @@ describe("updateAllHoldingsPl", () => {
 
     const result = await withUserTransaction(user.user_id, (tx) => updateAllHoldingsPl(tx, user.user_id))
 
-    expect(result.failedSymbols).toContain("AAPL")
-    expect(result.failedSymbols).not.toContain("8058")
-    expect(result.holdings.map((h) => h.symbol)).toContain("8058")
+    expect(result).toEqual({ updatedSymbols: ["8058", "AAPL"], failedSymbols: ["AAPL"] })
   })
 
   it("数量が0の銘柄は株価を取らず、失敗に含めないこと（売却済み銘柄で誤って通知しない）", async () => {

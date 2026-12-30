@@ -4,11 +4,10 @@
  */
 import { and, eq } from "drizzle-orm"
 import { afterAll, beforeEach, describe, expect, it } from "vitest"
-import app from "../../src/app.ts"
 import { accounts, dividends, transactions } from "../../src/db/schema.ts"
 import { createUser } from "../../src/services/user-service.ts"
 import { ownerDatabase, resetDatabase } from "../helpers.ts"
-import { authUser, body, call, createTransaction, trade, useExternalApis } from "./fixtures.ts"
+import { authUser, body, call, createTransaction, trade, uploadCsv, useExternalApis } from "./fixtures.ts"
 
 const owner = ownerDatabase()
 useExternalApis()
@@ -39,14 +38,8 @@ const dividend = (userId: number, accountId: number, shares: number, amount: num
   fee: 0,
 })
 
-/** CSVをアップロードしてプレビューする */
-function preview(accountId: number, csv: string) {
-  const form = new FormData()
-  form.append("account_id", String(accountId))
-  form.append("file", new File([csv], "import.csv", { type: "text/csv" }))
-  return app.request("/api/v1/transactions/import/preview", { method: "POST", body: form })
-}
-
+const preview = (accountId: number, csv: string) =>
+  uploadCsv("/api/v1/transactions/import/preview", accountId, csv)
 const confirm = (accountId: number, items: unknown[]) =>
   call("POST", "/api/v1/transactions/import/confirm", { account_id: accountId, transactions: items })
 

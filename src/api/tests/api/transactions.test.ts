@@ -3,7 +3,16 @@ import { eq } from "drizzle-orm"
 import { afterAll, beforeEach, describe, expect, it } from "vitest"
 import { holdings, transactions } from "../../src/db/schema.ts"
 import { ownerDatabase, resetDatabase } from "../helpers.ts"
-import { authUser, body, call, external, setupJapaneseStock, trade, useExternalApis } from "./fixtures.ts"
+import {
+  authUser,
+  body,
+  call,
+  external,
+  setupJapaneseStock,
+  trade,
+  uploadCsv,
+  useExternalApis,
+} from "./fixtures.ts"
 
 const owner = ownerDatabase()
 useExternalApis()
@@ -177,8 +186,8 @@ describe("GET /api/v1/transactions", () => {
       unrealized_pl_percentage: null,
     })
     expect(buy.transaction_type).toBe("buy")
-    expect(buy.unrealized_pl).not.toBeNull()
-    expect(buy.unrealized_pl_percentage).not.toBeNull()
+    // 現在値3000円 × 10株 - 取得原価30000円
+    expect(buy).toMatchObject({ unrealized_pl: 0, unrealized_pl_percentage: 0 })
   })
 
   it("含み損益を求めなければ、含み損益の項目を返さないこと", async () => {
@@ -223,7 +232,7 @@ describe("集計", () => {
 
     const data: { year: number }[] = await body(await call("GET", "/api/v1/transactions/yearly-summary"))
 
-    expect(data.find((d) => d.year === 2024)).toBeDefined()
+    expect(data.find((d) => d.year === 2024)).toMatchObject({ total_purchase: { NISAGrowth: 30000 } })
     expect(data.find((d) => d.year === 2023)).toBeUndefined()
   })
 })
@@ -237,5 +246,83 @@ describe("GET /api/v1/holdings の日時", () => {
 
     expect(data.length).toBeGreaterThan(0)
     for (const holding of data) expect(holding.last_updated).toContain("+09:00")
+  })
+})
+
+describe("CSV取込", () => {
+  // 外貨決済の米国株。円建ての単価は約定日のドル円レートで補う
+  const foreignCsv = `国内約定日,通貨,銘柄名,取引,預り区分,約定数量,約定単価,国内受渡日,受渡金額
+"2024年01月30日",米国ドル,テスト株式 TEST / NASDAQ,買付,NISA,10,100,24/02/01,1000`
+  const preview = (accountId: number) =>
+    uploadCsv("/api/v1/transactions/import/preview", accountId, foreignCsv)
+  const confirm = (accountId: number, items: unknown[]) =>
+    call("POST", "/api/v1/transactions/import/confirm", { account_id: accountId, transactions: items })
+
+  it("外貨決済の取引は、約定日のドル円レートで円建て単価を補うこと", async () => {
+    const { accountId } = await authUser()
+
+    const res = await preview(accountId)
+
+    expect(res.status).toBe(200)
+    expect(await body(res)).toMatchObject({
+      new_transactions: [{ symbol: "TEST", transaction_type: "buy", price: 14750, usd_price: 100 }],
+      csv_total_count: 1,
+      skipped_count: 0,
+    })
+  })
+
+  it("ドル円レートが取れず除いた行も、CSVの件数とスキップ件数に数えること", async () => {
+    const { accountId } = await authUser()
+    external.fxDaily = { Information: "rate limit" }
+
+    const res = await preview(accountId)
+
+    expect(res.status).toBe(200)
+    expect(await body(res)).toEqual({
+      new_transactions: [],
+      existing_count: 0,
+      csv_total_count: 1,
+      skipped_count: 1,
+      errors: ["スキップ: 為替レート不明 - テスト株式 TEST / NASDAQ (2024-01-30)"],
+    })
+  })
+
+  it("失敗した行だけを取り消し、後に続く行は登録すること", async () => {
+    const { accountId } = await authUser()
+
+    const res = await confirm(accountId, [
+      trade("8058", "sell", 999, 3000, "2024-01-01T00:00:00+09:00", "特定"),
+      trade("8058", "buy", 10, 3000, "2024-01-02T00:00:00+09:00", "特定"),
+      trade("7203", "buy", 5, 2000, "2024-01-03T00:00:00+09:00", "特定"),
+    ])
+
+    expect(res.status).toBe(200)
+    expect(await body(res)).toEqual({
+      created_count: 2,
+      failed_count: 1,
+      errors: ["登録失敗: 8058 - 保有なしの売却/数量不足などの理由で登録できませんでした"],
+    })
+    const rows = await owner.db.select().from(transactions)
+    expect(rows.map((r) => [r.symbol, r.transaction_type])).toEqual([
+      ["8058", "buy"],
+      ["7203", "buy"],
+    ])
+  })
+
+  it("DBの例外はSQLを利用者へ返さず、固定の文言にすること", async () => {
+    const { accountId } = await authUser()
+    // 銘柄名が列の長さを超え、登録時にDBが拒否する
+    external.overview = { Name: "x".repeat(200), Exchange: "NASDAQ", Sector: "Technology" }
+
+    const res = await confirm(accountId, [
+      trade("AAPL", "buy", 1, 30000, "2024-01-02T00:00:00+09:00", "特定"),
+    ])
+
+    expect(res.status).toBe(200)
+    expect(await body(res)).toEqual({
+      created_count: 0,
+      failed_count: 1,
+      errors: ["登録失敗: AAPL - 予期しないエラーが発生しました"],
+    })
   })
 })

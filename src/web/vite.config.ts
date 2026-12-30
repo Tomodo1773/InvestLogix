@@ -7,8 +7,7 @@ export default defineConfig({
   server: {
     // 本番のCloudflare Workerと同じ形にするためのdev proxy。
     // これによりフロントは常に同一オリジンの相対パスでAPIを叩ける。
-    // docker composeではproxyを実行するのがwebコンテナ内のViteなので、
-    // ホストのlocalhostではなくサービス名で解決する必要がある（API_PROXY_TARGET）
+    // 転送先は既定で手元のAPI（src/api の pnpm dev）。検証環境（pnpm local:dev）は API_PROXY_TARGET で差し替える
     proxy: {
       "/api": process.env.API_PROXY_TARGET ?? "http://localhost:8000",
     },

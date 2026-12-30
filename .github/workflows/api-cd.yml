@@ -3,8 +3,13 @@ name: API CD (Cloud Run)
 on:
   push:
     branches: ["main"]
+    # イメージはリポジトリルートの workspace 定義と lockfile から依存を入れる
     paths:
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - "src/api/**"
+      - ".github/workflows/api-cd.yml"
   workflow_dispatch:
 
 permissions:
@@ -50,11 +55,11 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
+      # コンテキストはリポジトリルート（src/api/Dockerfile.dockerignore で必要なものだけ送る）
       - name: Build & push image
-        working-directory: src/api
         run: |
           gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
-          docker build -t "$IMAGE" .
+          docker build -f src/api/Dockerfile -t "$IMAGE" .
           docker push "$IMAGE"
 
       - name: Deploy Cloud Run Service & Jobs

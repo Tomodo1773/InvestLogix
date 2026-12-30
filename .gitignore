@@ -8,7 +8,7 @@ __pycache__
 # 識別子を書くことがあるため、手元専用にしてコミットさせない
 docs/tmp-*
 
-# Python packaging
+# Python packaging（旧Python実装の手元の残骸も無視する）
 *.egg-info/
 *.egg
 dist/
@@ -84,5 +84,5 @@ infra/backend.hcl
 # import は完了済みだが、再 import する可能性に備えて手元には残し、push はしない
 infra/imports.tf
 
-# 検証環境（python -m local）の作業領域
+# 検証環境（pnpm local:dev）の作業領域
 src/api/.local/

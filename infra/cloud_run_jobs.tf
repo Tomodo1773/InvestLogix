@@ -15,8 +15,8 @@ resource "google_cloud_run_v2_job" "jobs" {
 
       containers {
         image   = var.image_uri
-        command = ["python"]
-        args    = ["-m", each.value]
+        command = ["node"]
+        args    = [each.value]
 
         resources {
           limits = {

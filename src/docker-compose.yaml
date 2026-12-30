@@ -1,3 +1,5 @@
+# 手元で常用するPostgreSQL（.env の DB_* から使う）。
+# 鍵なしで画面・API・MCPを一式動かすときは、使い捨てのDBを作る `pnpm local:dev` を使う
 name: investlogix
 
 services:
@@ -21,43 +23,3 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
-
-  api:
-    build:
-      context: ./api
-      dockerfile: dockerfile.dev
-    image: investlogix-api
-    container_name: investlogix-api
-    env_file:
-      # 接続先はここに一本化する。composeでDB_HOSTを上書きすると、
-      # .envのクラウド向け認証情報とローカルdbのホストが混ざって認証に失敗する。
-      # ローカルdbを使うときは .env 側を DB_HOST=db に書き換える
-      - ./api/.env
-    volumes:
-      - ./api:/src
-      - ./api/.dockervenv:/src/.venv
-    ports:
-      - "8000:8000"
-    depends_on:
-      db:
-        condition: service_healthy
-    working_dir: /src
-
-  web:
-    build:
-      context: ./web
-      dockerfile: Dockerfile
-    image: investlogix-web
-    container_name: investlogix-web
-    environment:
-      # Viteのdev proxyの転送先。proxyを実行するのはwebコンテナ内のViteなので、
-      # ホスト側のlocalhostではなくcomposeネットワークのサービス名で解決する
-      API_PROXY_TARGET: http://api:8000
-    volumes:
-      - ./web:/app
-      - /app/node_modules
-    ports:
-      - "5173:5173"
-    depends_on:
-      - api
-    working_dir: /app

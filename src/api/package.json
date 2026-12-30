@@ -7,8 +7,9 @@
     "./rpc": "./src/app.ts"
   },
   "scripts": {
+    "dev": "node --env-file-if-exists=.env --watch src/server.ts",
     "start": "node src/server.ts",
-    "migrate": "node src/db/migrate.ts",
+    "migrate": "node --env-file-if-exists=.env src/db/migrate.ts",
     "test": "vitest run",
     "check": "tsc --noEmit && knip"
   },

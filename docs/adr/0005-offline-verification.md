@@ -2,7 +2,8 @@
 
 - ステータス: Accepted
 - 日付: 2026-12-30
-- 対象コード: `src/api/local/`, `src/api/tests/conftest.py`, `src/web/e2e/`, `.github/workflows/ci.yml`
+- 対象コード: `src/api/src/local/`, `src/api/tests/setup.ts`, `src/api/tests/global-setup.ts`, `src/web/e2e/`, `.github/workflows/ci.yml`
+- 補足: 決定時はPython実装。Hono移行（ADR 0007）で同じ方針のままTypeScriptへ移した
 
 ## 背景
 
@@ -17,13 +18,13 @@
 
 ## 決定
 
-- **DBは本物を使い、`alembic upgrade head` で作る。** 続けて `alembic check` を実行し、モデルとの差があれば失敗させる
+- **DBは本物を使い、本番と同じ `migrations/*.sql` で作る。** Drizzleのスキーマ定義とDBがずれると、テストのクエリが本物のDBで失敗する
 - **通常のテストは、RLSを迂回する管理ロールで接続する。** RLSを有効にすると、アプリ側の `user_id` の絞り込みが
   抜けてもRLSが隠し、テストが通ってしまう（実測で、検出できる漏れが11か所中6か所から0になった）
 - **RLSは専用のテストで確かめる。** 権限を落としたロールで接続し、2人の利用者のデータが混ざらないことと、
   `user_id` を持つ全テーブルにポリシーがあることを見る。ジョブの結合テストもこのロールで動かす
-- **外部APIだけを代替する。** `src/api/local/child.py` が、子プロセスのHTTPライブラリの通信を代替応答へ差し替えてから
-  APIやジョブを起動する。未登録の通信は記録し、アプリが例外を捕捉していても検査を失敗させる
+- **外部APIだけを代替する。** `src/api/src/local/preload.ts` を `--import` で読み込み、子プロセスの `fetch` の通信を代替応答へ
+  差し替えてからAPIやジョブを起動する。テストでは `tests/setup.ts` が同じ役割を持つ。未登録の通信は記録し、アプリが例外を捕捉していても検査を失敗させる
 - **本番のコードにテスト用の分岐を置かない**
 - **ブラウザテストは、ビルドした画面を本物のWorkerで配信する。** 画面・Worker・API・DBのつなぎ目を見るもので、
   表示の細部は対象にしない
@@ -41,6 +42,6 @@
 
 - テストと検証環境にはDockerが必要になる
 - 外部APIの仕様変更、Cloudflare Access、Cloud RunやSchedulerの設定、本番DBの状態は確認できない
-- `alembic check` はRLSポリシー、権限、一部の制約の差を検出しない
+- Drizzleのスキーマ定義とDBの差は自動では比較しない。RLSポリシーと権限は `tests/db/rls.test.ts` と `tests/db/migrate.test.ts` で見る
 - 既存データを書き換えるマイグレーションは、空のDBでは確かめられない。直前の版にデータを入れて試すテストを都度書く
 - 代替応答は決まった値しか返さない。レート制限や欠損などの異常は再現しない

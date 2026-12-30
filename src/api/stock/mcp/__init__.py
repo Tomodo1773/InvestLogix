@@ -1,1 +1,0 @@
-"""InvestLogix MCP server package."""

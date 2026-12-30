@@ -1,34 +1,8 @@
 version: 2
 updates:
-  # uvパッケージの更新設定
-  - package-ecosystem: "uv"
-    directory: "/src/api"
-    open-pull-requests-limit: 2
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-      semver-major-days: 14
-      semver-minor-days: 7
-      semver-patch-days: 7
-    labels:
-      - "dependencies"
-      - "uv"
-    groups:
-      api-version:
-        applies-to: version-updates
-        patterns:
-          - "*"
-      api-security:
-        applies-to: security-updates
-        patterns:
-          - "*"
-    commit-message:
-      prefix: "deps(api)"
-      prefix-development: "deps(api)"
-  # npmパッケージの更新設定
+  # npmパッケージの更新設定（pnpm workspace のため、ルートの lockfile で API と Web をまとめて更新する）
   - package-ecosystem: "npm"
-    directory: "/src/web"
+    directory: "/"
     open-pull-requests-limit: 2
     schedule:
       interval: weekly
@@ -43,17 +17,17 @@ updates:
     ignore:
       - dependency-name: "@biomejs/biome"
     groups:
-      web-version:
+      npm-version:
         applies-to: version-updates
         patterns:
           - "*"
-      web-security:
+      npm-security:
         applies-to: security-updates
         patterns:
           - "*"
     commit-message:
-      prefix: "deps(web)"
-      prefix-development: "deps(web)"
+      prefix: "deps"
+      prefix-development: "deps"
   # GitHub Actionsの更新設定
   - package-ecosystem: "github-actions"
     directory: "/"

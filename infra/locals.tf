@@ -1,10 +1,10 @@
 locals {
   # Cloud Run Jobs 一覧。
-  # キーが Cloud Run Job 名、値が Python モジュールパス（python -m <module> で起動）。
+  # キーが Cloud Run Job 名、値がイメージ内のスクリプトのパス（node <path> で起動。作業ディレクトリは /app）。
   # ジョブを増やすときはここに 1 行追加し、schedules にも追加する。
   jobs = {
-    "recalc-holdings"   = "stock.jobs.recalc_holdings"
-    "update-and-notify" = "stock.jobs.update_and_notify"
+    "recalc-holdings"   = "src/api/src/jobs/recalc-holdings.ts"
+    "update-and-notify" = "src/api/src/jobs/update-and-notify.ts"
   }
 
   # Cloud Scheduler の cron 式 (Asia/Tokyo)。

@@ -77,7 +77,7 @@ test("すべてのページがエラーなく開き、未知のURLはトップ�
 })
 
 test("WorkerがリダイレクトをまたいでPOSTを転送し、/mcpはMCPサーバーへ届ける", async ({ request }) => {
-  // 末尾のスラッシュが無いとFastAPIが307を返す。本文を送り直せないと500になる（#434）
+  // バックエンドがリダイレクトを返しても本文を送り直せるよう、WorkerはPOSTの本文を読み切って転送する（#434）
   const split = await request.post("/api/v1/stock-splits", {
     data: { symbol: "7203", split_date: "2020-01-01T00:00:00+09:00", split_ratio: 2 },
   })

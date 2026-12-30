@@ -114,7 +114,7 @@ git commit -m "..."
 
 ## 新規ジョブの追加
 
-1. `src/api/stock/jobs/<new>.py` を実装
+1. `src/api/src/jobs/<new>.ts` を実装（`runJob` を `import.meta.main` から呼ぶ）
 2. `infra/locals.tf` の `jobs` map と `schedules` map に 1 行ずつ追加
 3. `tofu plan` → `tofu apply`
 
@@ -143,7 +143,7 @@ API・MCP・ジョブは、RLSを迂回できない `investlogix_app` でつな�
 土曜は週次ジョブがあるので避け、平日の7時（日次ジョブ）より後に行う。CDの実行中は `tofu apply` しない。
 
 1. `infra/.env` に `TF_VAR_db_password_secret="DB_PASSWORD"` を足す（この時点では接続先は変わらない）。
-2. 本番に `alembic upgrade head` を適用する。`postgres` はRLSを迂回するので、動作は変わらない。
+2. 本番にマイグレーションを適用する（`postgres` の接続情報を `DB_*` に入れて `node src/api/src/db/migrate.ts`）。`postgres` はRLSを迂回するので、動作は変わらない。
 3. パスワードを作り、ロールに設定する。接続URLに埋め込むため英数字だけにする。SQL Editorに書くとDBのログに平文で残りうるので、`psql` の `\password` を使う。
 
    ```bash
@@ -189,7 +189,30 @@ Cloud Runのリビジョンを切り替えて戻すと、その後のCDの結果
 
 ## イメージのデプロイ
 
-main への push で `.github/workflows/api-cd.yml` が起動し、build → push → `gcloud run deploy` (API/MCP) → `gcloud run jobs update` (Jobs) を 1 本のワークフローで実行する。OpenTofu は image を `ignore_changes` しているので何もしない。
+main への push で `.github/workflows/api-cd.yml` が起動し、リポジトリルートをコンテキストに `docker build -f src/api/Dockerfile` → push → `gcloud run deploy` (API/MCP) → `gcloud run jobs update` (Jobs) を 1 本のワークフローで実行する。OpenTofu は image を `ignore_changes` しているので何もしない。
+
+API・MCP・ジョブは同じイメージで動く。MCP は環境変数 `APP_TARGET=mcp`、ジョブは `node src/api/src/jobs/<job>.ts` で起動する（`cloud_run_mcp.tf` / `cloud_run_jobs.tf`）。
+
+### Python から TypeScript（Hono）への切替（1回だけ）
+
+`image` は `ignore_changes` のため、PR をマージして CD だけが先に走ると、MCP が `APP_TARGET` 未設定のまま REST API として起動し、ジョブも `python` で起動しようとして落ちる。**マージ前に**、サービス・ジョブごとにイメージと起動設定を同時に切り替える。
+
+1. 朝7時台（日次・週次ジョブ）を避け、PR の CI がすべて通っていることを確かめる。
+2. リポジトリルートで新しいイメージを作って push する（`docker build -f src/api/Dockerfile -t "$IMAGE" .` → `docker push "$IMAGE"`）。
+3. イメージと起動設定を同時に更新する。
+
+   ```bash
+   gcloud run deploy "$SERVICE" --image="$IMAGE" --region="$REGION"
+   gcloud run deploy "$MCP_SERVICE" --image="$IMAGE" --remove-env-vars=APP_MODULE --update-env-vars=APP_TARGET=mcp --region="$REGION"
+   for job in recalc-holdings update-and-notify; do
+     gcloud run jobs update "$job" --image="$IMAGE" --command=node --args="src/api/src/jobs/$job.ts" --region="$REGION"
+   done
+   ```
+4. `tofu plan` で実環境との差分が無いことを確かめてから `tofu apply`。そのあと PR をマージする。
+5. 画面・MCP（`list_holdings` / `get_price_history`）・`gcloud run jobs execute recalc-holdings --wait` を確かめる。
+6. `postgres` の接続情報を `DB_*` に入れて `node src/api/src/db/migrate.ts --baseline` を1回実行し、既存DBをベースライン適用済みとして記録する（テーブルには触れない）。安定したら `alembic_version` を消す。
+
+戻すときは手順3を、直前の Python イメージと `APP_MODULE=stock.mcp.app:app`・`--command=python --args=-m,stock.jobs.<job>` で逆に行い、`infra/` と PR を戻す。DB のスキーマは変えていないので戻さなくてよい。
 
 ## Artifact Registry の初回 import
 

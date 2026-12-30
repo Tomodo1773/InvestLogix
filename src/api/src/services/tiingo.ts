@@ -7,15 +7,6 @@ import type { PriceRow } from "./price-history-repo.ts"
 const BASE_URL = "https://api.tiingo.com/tiingo/daily"
 const TIMEOUT_MS = 10_000
 
-export type DailyPrice = {
-  date: string
-  open: number
-  high: number
-  low: number
-  close: number
-  volume: number
-}
-
 /**
  * Tiingo から米国株の日足（調整後価格）を取得する。日付の昇順（Tiingo の仕様）
  * - startDate / endDate: YYYY-MM-DD

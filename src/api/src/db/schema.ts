@@ -147,7 +147,8 @@ export const transactions = pgTable("transactions", {
   usd_price: doublePrecision("usd_price"),
   adjusted_price: doublePrecision("adjusted_price"),
   adjusted_quantity: doublePrecision("adjusted_quantity"),
-  transaction_date: timestamptz("transaction_date").$defaultFn(nowJst),
+  // DB上はNULL可だが、登録経路はすべて値を入れる（現行も同じ）。NULLを扱う分岐を作らないよう型では必須にする
+  transaction_date: timestamptz("transaction_date").notNull().$defaultFn(nowJst),
   // DATEはコンテナのタイムゾーンで日付がずれないよう文字列で読む
   settlement_date: date("settlement_date", { mode: "string" }),
   account_type: accountType("account_type").notNull(),

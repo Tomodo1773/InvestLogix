@@ -10,7 +10,7 @@
 import { epochMicros } from "../utils/datetime.ts"
 import { InsufficientHoldingQuantityError } from "./errors.ts"
 
-const QUANTITY_EPSILON = 1e-9
+export const QUANTITY_EPSILON = 1e-9
 
 /** リプレイ計算に必要な取引の最小インタフェース */
 export type TransactionLike = {

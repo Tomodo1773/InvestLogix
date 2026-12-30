@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/knip/schema.json",
-  // 外部APIクライアントと通知は、ルート（Commit 3）とジョブ（Commit 4）から呼ぶまで入口として扱う。
+  // ジョブ（Commit 4）とポートフォリオ・配当（Commit 3b）から呼ぶまで入口として扱う。
   // 呼び出し元ができたら、ここから外す
-  "entry": ["src/services/{alphavantage,investment-trust,jquants,notification,stock-price-fetcher,tiingo}.ts"]
+  "entry": ["src/services/{notification,stock-price-fetcher}.ts"]
 }

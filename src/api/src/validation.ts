@@ -27,3 +27,16 @@ export const jstDateTime = z.string().transform((value, ctx) => {
     return z.NEVER
   }
 })
+
+const DECIMAL = /^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/
+const INTEGER = /^[+-]?\d+$/
+
+/**
+ * 数値の入力。現行（Pydantic）と同じく "100.0" のような数値の文字列も受け付ける
+ * - NaN・Infinityは z.number() が拒否する
+ */
+export const numeric = <Schema extends ZodType<number, number>>(schema: Schema) =>
+  z.union([z.number(), z.string().regex(DECIMAL, "数値で指定してください").transform(Number)]).pipe(schema)
+
+/** クエリ・パス・フォームの整数。空文字を0にしないよう z.coerce は使わない */
+export const intText = z.string().regex(INTEGER, "整数で指定してください").transform(Number)

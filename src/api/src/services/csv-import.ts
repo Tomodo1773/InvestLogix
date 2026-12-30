@@ -45,7 +45,7 @@ type ExistingTransaction = {
   price: number
   usd_price: number | null
   account_type: string
-  transaction_date: string | null
+  transaction_date: string
 }
 
 const BUY_TYPES = ["株式現物買", "投信金額買付", "買付"]
@@ -259,7 +259,6 @@ export function detectNewTransactions(
     transactionKey({
       ...tx,
       transaction_type: tx.transaction_type === "buy" ? "買付" : "売却",
-      transaction_date: tx.transaction_date ?? "",
     })
   )
   const diff = subtractByKey(parsed, existingKeys, transactionKey)

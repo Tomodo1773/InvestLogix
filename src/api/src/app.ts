@@ -3,6 +3,11 @@ import { HTTPException } from "hono/http-exception"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 import { type AppEnv, requireUser } from "./auth/middleware.ts"
 import { logger } from "./logger.ts"
+import { accountsRoute } from "./routes/accounts.ts"
+import { holdingsRoute } from "./routes/holdings.ts"
+import { stockSplitsRoute } from "./routes/stock-splits.ts"
+import { stocksRoute } from "./routes/stocks.ts"
+import { transactionsRoute } from "./routes/transactions.ts"
 import { usersRoute } from "./routes/users.ts"
 import {
   AccountNotFoundError,
@@ -41,7 +46,13 @@ app.onError((err, c) => {
   return c.json({ detail: "Internal Server Error" }, 500)
 })
 
-const routes = app.route("/api/v1/users", usersRoute)
+const routes = app
+  .route("/api/v1/users", usersRoute)
+  .route("/api/v1/accounts", accountsRoute)
+  .route("/api/v1/stocks", stocksRoute)
+  .route("/api/v1/transactions", transactionsRoute)
+  .route("/api/v1/holdings", holdingsRoute)
+  .route("/api/v1/stock-splits", stockSplitsRoute)
 
 export type AppType = typeof routes
 export default app

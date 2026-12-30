@@ -132,7 +132,8 @@ async function getCurrentPrice(
   return [0, null]
 }
 
-const dividendAfterTax = sql<number>`SUM(${dividends.total_amount} - COALESCE(${dividends.tax}, 0) - COALESCE(${dividends.fee}, 0))`
+/** 税・手数料を差し引いた配当の受取額の合計 */
+export const dividendAfterTax = sql<number>`SUM(${dividends.total_amount} - COALESCE(${dividends.tax}, 0) - COALESCE(${dividends.fee}, 0))`
 
 async function totalDividendAfterTax(tx: Executor, userId: number, symbol: string): Promise<number> {
   const [row] = await tx

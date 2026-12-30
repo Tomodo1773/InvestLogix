@@ -68,13 +68,20 @@ const tiingoBars = (close: number) =>
     adjVolume: 50_000_000,
   }))
 
+/** Slackへ送った要求（conversations.open / chat.postMessage） */
+type SlackCall = { method: string; body: Record<string, unknown> }
+
+// 週次レポートの変動理由（change-reason.ts のマーカー区切り）
+const CHANGE_REASONS =
+  "===市場概況===\n代替の市場概況\n===上昇解説===\n代替の上昇解説\n===下落解説===\n代替の下落解説"
+
 /** テストから書き換える外部APIの応答と、呼び出しの記録 */
 export const external = {
   overview: OVERVIEW as object,
   jpPrices: jquantsBars(JP_PRICE),
   usPrices: tiingoBars(US_PRICE),
   fxDaily: FX_DAILY as object,
-  calls: { overview: [] as string[], search: [] as string[] },
+  calls: { overview: [] as string[], search: [] as string[], slack: [] as SlackCall[] },
 }
 
 const json = (data: unknown) => ({
@@ -99,14 +106,27 @@ function alphavantage(path: string) {
   }
 }
 
+/** fetchの要求本文は非同期に読み出す列で届く */
+async function readBody(body: unknown): Promise<string> {
+  if (!body) return ""
+  if (typeof body === "string") return body
+  let text = ""
+  for await (const chunk of body as AsyncIterable<Uint8Array>) text += Buffer.from(chunk).toString()
+  return text
+}
+
 /** このファイルのテストで外部APIの代替応答を使う。テストごとに応答と記録を初期状態へ戻す */
 export function useExternalApis() {
   const agent = httpMock()
-  const route = (origin: string, prefix: string, reply: (path: string) => ReturnType<typeof json>) =>
+  const route = (
+    origin: string,
+    prefix: string,
+    reply: (path: string, body: string) => ReturnType<typeof json>
+  ) =>
     agent
       .get(origin)
       .intercept({ path: (path) => path.startsWith(prefix), method: /.*/ })
-      .reply(({ path }) => reply(path))
+      .reply(async ({ path, body }) => reply(path, await readBody(body)))
       .persist()
 
   route("https://www.alphavantage.co", "/query", alphavantage)
@@ -116,9 +136,15 @@ export function useExternalApis() {
   route("https://developer.am.mufg.jp", "/fund_information_latest/", () =>
     json({ datasets: [{ fund_name: "テスト投資信託", nav: 10000 }] })
   )
-  route("https://api.openai.com", "/v1/responses", () =>
-    json(openaiResponse(JSON.stringify({ currency: "USD" })))
+  // Web検索付きの呼び出しは週次レポートの変動理由、それ以外は銘柄の通貨判定
+  route("https://api.openai.com", "/v1/responses", (_, body) =>
+    json(openaiResponse(body.includes("web_search") ? CHANGE_REASONS : JSON.stringify({ currency: "USD" })))
   )
+  route("https://slack.com", "/api/", (path, body) => {
+    const call = { method: path.replace("/api/", ""), body: JSON.parse(body) }
+    external.calls.slack.push(call)
+    return json({ ok: true, channel: { id: `D_${call.body.users}` }, ts: "1" })
+  })
 
   beforeEach(() => {
     Object.assign(external, {
@@ -126,13 +152,14 @@ export function useExternalApis() {
       jpPrices: jquantsBars(JP_PRICE),
       usPrices: tiingoBars(US_PRICE),
       fxDaily: FX_DAILY,
-      calls: { overview: [], search: [] },
+      calls: { overview: [], search: [], slack: [] },
     })
     Object.assign(config, {
       JQUANTS_API_KEY: "test",
       ALPHAVANTAGE_API_KEY: "test",
       TIINGO_API_KEY: "test",
       OPENAI_API_KEY: "test",
+      SLACK_BOT_TOKEN: "test",
     })
     fetchUsdjpyRate.clear()
     fetchUsdjpyDailyRates.clear()
@@ -143,6 +170,7 @@ export function useExternalApis() {
       ALPHAVANTAGE_API_KEY: "",
       TIINGO_API_KEY: "",
       OPENAI_API_KEY: "",
+      SLACK_BOT_TOKEN: "",
     })
     authenticateAs("")
   })

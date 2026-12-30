@@ -1,10 +1,9 @@
 /**
  * 複数口座・口座別NISA枠・CSV取込の結合テスト（現行 test_accounts.py の移植）
- * ポートフォリオと配当のAPIは Commit 3b で移植するため、配当はDBへ直接入れ、ポートフォリオの検証はそちらで足す
  */
 import { and, eq } from "drizzle-orm"
 import { afterAll, beforeEach, describe, expect, it } from "vitest"
-import { accounts, dividends, transactions } from "../../src/db/schema.ts"
+import { accounts, portfolioHistory, transactions } from "../../src/db/schema.ts"
 import { createUser } from "../../src/services/user-service.ts"
 import { ownerDatabase, resetDatabase } from "../helpers.ts"
 import { authUser, body, call, createTransaction, trade, uploadCsv, useExternalApis } from "./fixtures.ts"
@@ -27,8 +26,7 @@ async function setupFamily() {
   return { user, ids: [accountId, ...children.map((a) => a.account_id)] as [number, number, number] }
 }
 
-const dividend = (userId: number, accountId: number, shares: number, amount: number) => ({
-  user_id: userId,
+const dividend = (accountId: number, shares: number, amount: number) => ({
   account_id: accountId,
   symbol: "8058",
   payment_date: "2024-03-01T00:00:00+09:00",
@@ -65,12 +63,15 @@ describe("GET /api/v1/accounts", () => {
     const other = await createUser({ username: "other", email: "other@example.com" }, false, owner.db)
     const [otherAccount] = await owner.db.select().from(accounts).where(eq(accounts.user_id, other.user_id))
     expect((await call("GET", `/api/v1/holdings/?account_id=${otherAccount.account_id}`)).status).toBe(404)
+    expect(
+      (await call("GET", `/api/v1/portfolio/summary?account_id=${otherAccount.account_id}`)).status
+    ).toBe(404)
   })
 })
 
 describe("複数口座", () => {
   it("親子で同じ銘柄を持つと、口座別ビュー・家族合算・売却がそれぞれ独立すること", async () => {
-    const { user, ids } = await setupFamily()
+    const { ids } = await setupFamily()
     const [parentId, child1Id] = ids
     await createTransaction(parentId, trade("8058", "buy", 100, 2000, "2024-01-10T00:00:00+09:00", "特定"))
     await createTransaction(
@@ -85,11 +86,9 @@ describe("複数口座", () => {
     })
     expect(badSell.status).toBe(400)
 
-    await owner.db
-      .insert(dividends)
-      .values([dividend(user.user_id, parentId, 100, 1000), dividend(user.user_id, child1Id, 50, 500)])
-    // 配当を保有へ反映する（現行は配当APIの登録時に作り直す）
-    await call("POST", "/api/v1/holdings/8058/recalculate")
+    for (const item of [dividend(parentId, 100, 1000), dividend(child1Id, 50, 500)]) {
+      expect((await call("POST", "/api/v1/dividends/", item)).status).toBe(200)
+    }
 
     const all = await body(await call("GET", "/api/v1/holdings/"))
     expect(all).toHaveLength(1)
@@ -102,6 +101,10 @@ describe("複数口座", () => {
     const child = await body(await call("GET", `/api/v1/holdings/?account_id=${child1Id}`))
     expect(child).toHaveLength(1)
     expect(child[0]).toMatchObject({ quantity: 50, average_cost: 3000, total_dividend: 500 })
+
+    const summary = await body(await call("GET", `/api/v1/portfolio/summary?account_id=${child1Id}`))
+    expect(summary).toMatchObject({ total_cost: 150000, total_dividend: 500 })
+    expect(summary.holdings_by_market).toHaveProperty("JPX")
 
     const withPl = await body(
       await call("GET", `/api/v1/transactions/?symbol=8058&account_id=${child1Id}&include_unrealized_pl=true`)
@@ -214,5 +217,36 @@ describe("複数口座", () => {
     const [afterSell] = await body(await call("GET", "/api/v1/holdings/?symbol=8058"))
     expect(afterSell.quantity).toBe(0)
     expect(afterSell.account_holdings).toEqual([])
+  })
+})
+
+describe("ポートフォリオ履歴", () => {
+  it("全体と口座ごとのスナップショットを保存し、履歴の取得は全体の行だけを返すこと", async () => {
+    const { ids } = await setupFamily()
+    const [parentId, child1Id, child2Id] = ids
+    await createTransaction(parentId, trade("8058", "buy", 100, 3000, "2024-01-01T00:00:00+09:00", "特定"))
+    await createTransaction(
+      child1Id,
+      trade("8058", "buy", 50, 3000, "2024-01-01T00:00:00+09:00", "ジュニアNISA")
+    )
+
+    expect((await call("POST", "/api/v1/portfolio/summary")).status).toBe(200)
+
+    const rows = await owner.db.select().from(portfolioHistory)
+    expect(rows).toHaveLength(4)
+    const costByAccount = new Map(rows.map((row) => [row.account_id, row.total_cost]))
+    expect(costByAccount).toEqual(
+      new Map([
+        [null, 450000],
+        [parentId, 300000],
+        [child1Id, 150000],
+        [child2Id, 0],
+      ])
+    )
+    expect(new Set(rows.map((row) => row.date)).size).toBe(1)
+
+    const history = await body(await call("GET", "/api/v1/portfolio/history"))
+    expect(history).toHaveLength(1)
+    expect(history[0].total_cost).toBe(450000)
   })
 })

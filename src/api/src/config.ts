@@ -5,6 +5,8 @@ const schema = z
   .object({
     ENVIRONMENT: z.string().default("development"),
     PORT: z.coerce.number().int().default(8080),
+    // 同じイメージでAPIとMCPを別のCloud Runサービスとして動かす。mcpならMCPアプリを起動する
+    APP_TARGET: z.enum(["api", "mcp"]).default("api"),
 
     DB_HOST: z.string().default("localhost"),
     DB_PORT: z.coerce.number().int().default(5432),

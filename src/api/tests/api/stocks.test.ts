@@ -43,7 +43,7 @@ describe("POST /api/v1/stocks", () => {
       market: "NASDAQ",
       security_type: "STOCK",
     })
-    expect(external.calls).toEqual({ overview: ["AAPL"], search: [] })
+    expect(external.calls).toMatchObject({ overview: ["AAPL"], search: [] })
   })
 
   it("OVERVIEWで取れない米国ETFは、銘柄検索で登録すること", async () => {
@@ -59,7 +59,7 @@ describe("POST /api/v1/stocks", () => {
       market: "United States",
       security_type: "ETF",
     })
-    expect(external.calls).toEqual({ overview: ["SPYD"], search: ["SPYD"] })
+    expect(external.calls).toMatchObject({ overview: ["SPYD"], search: ["SPYD"] })
   })
 
   it("投資信託を登録できること", async () => {
@@ -74,8 +74,8 @@ describe("POST /api/v1/stocks", () => {
   it("登録済みの銘柄は外部APIを呼ばずにそのまま返すこと", async () => {
     await authUser()
     const first = await body(await call("POST", "/api/v1/stocks/", { symbol: "AAPL" }))
-    expect(external.calls).toEqual({ overview: ["AAPL"], search: [] })
-    external.calls = { overview: [], search: [] }
+    expect(external.calls).toMatchObject({ overview: ["AAPL"], search: [] })
+    external.calls.overview = []
 
     const res = await call("POST", "/api/v1/stocks/", { symbol: "AAPL" })
 
@@ -89,7 +89,7 @@ describe("POST /api/v1/stocks", () => {
       security_type: "STOCK",
       currency: "USD",
     })
-    expect(external.calls).toEqual({ overview: [], search: [] })
+    expect(external.calls).toMatchObject({ overview: [], search: [] })
   })
 })
 

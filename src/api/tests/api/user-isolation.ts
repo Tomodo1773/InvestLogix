@@ -6,7 +6,7 @@ import { expect, it } from "vitest"
 import { authenticateAs } from "../helpers.ts"
 import { authUser, body, call, createTransaction, trade } from "./fixtures.ts"
 
-// 利用者のデータを返すGET。増やしたらここにも足す（配当・ポートフォリオは Commit 3b で足す）
+// 利用者のデータを返すGET。増やしたらここにも足す
 const USER_ENDPOINTS = [
   "/api/v1/accounts/",
   "/api/v1/accounts/nisa-summary?year=2024",
@@ -15,6 +15,12 @@ const USER_ENDPOINTS = [
   "/api/v1/transactions/monthly-summary",
   "/api/v1/transactions/yearly-summary",
   "/api/v1/stock-splits/",
+  "/api/v1/dividends/",
+  "/api/v1/dividends/monthly",
+  "/api/v1/dividends/by-symbol",
+  "/api/v1/portfolio/summary",
+  "/api/v1/portfolio/history",
+  "/api/v1/portfolio/weekly-performance",
 ]
 
 /** 同じ銘柄を両者に持たせ、混ざれば数量や金額に出るようにする */
@@ -26,6 +32,17 @@ async function registerAll(accountId: number, quantity: number, price: number) {
     split_ratio: 2,
   })
   expect(res.status).toBe(201)
+  const dividend = await call("POST", "/api/v1/dividends/", {
+    symbol: "8058",
+    account_id: accountId,
+    payment_date: "2024-03-15T00:00:00+09:00",
+    shares_owned: quantity,
+    total_amount: price,
+    tax: 0,
+    fee: 0,
+  })
+  expect(dividend.status).toBe(200)
+  expect((await call("POST", "/api/v1/portfolio/summary")).status).toBe(200)
 }
 
 async function snapshot() {
@@ -33,7 +50,10 @@ async function snapshot() {
   for (const url of USER_ENDPOINTS) {
     const res = await call("GET", url)
     expect(res.status, url).toBe(200)
-    result[url] = await body(res)
+    // 応答時刻は呼ぶたびに変わるため比べない
+    const data = await body(res)
+    delete data.timestamp
+    result[url] = data
   }
   return result
 }

@@ -78,7 +78,7 @@ export async function refreshPriceHistory(
 }
 
 /** J-Quants 生レスポンス → PriceRow（調整済値を抽出）。値が欠けていれば例外（0として保存しない） */
-async function fetchFromJquants(symbol: string, start: string, end: string): Promise<PriceRow[]> {
+export async function fetchFromJquants(symbol: string, start: string, end: string): Promise<PriceRow[]> {
   const rows = await getPrices(symbol, start, end)
   return rows.map((row) => ({
     date: String(row.Date).slice(0, 10),

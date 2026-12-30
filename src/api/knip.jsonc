@@ -1,6 +1,5 @@
 {
   "$schema": "./node_modules/knip/schema.json",
-  // ジョブ（Commit 4）とポートフォリオ・配当（Commit 3b）から呼ぶまで入口として扱う。
-  // 呼び出し元ができたら、ここから外す
-  "entry": ["src/services/{notification,stock-price-fetcher}.ts"]
+  // ジョブは Cloud Run Jobs から `node src/jobs/<job>.ts` で直接起動する入口
+  "entry": ["src/jobs/{recalc-holdings,update-and-notify,reassign-account}.ts"]
 }

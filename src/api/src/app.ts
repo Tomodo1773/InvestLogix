@@ -4,9 +4,12 @@ import type { ContentfulStatusCode } from "hono/utils/http-status"
 import { type AppEnv, requireUser } from "./auth/middleware.ts"
 import { logger } from "./logger.ts"
 import { accountsRoute } from "./routes/accounts.ts"
+import { dividendsRoute } from "./routes/dividends.ts"
 import { holdingsRoute } from "./routes/holdings.ts"
+import { portfolioRoute } from "./routes/portfolio.ts"
 import { stockSplitsRoute } from "./routes/stock-splits.ts"
 import { stocksRoute } from "./routes/stocks.ts"
+import { symbolsRoute } from "./routes/symbols.ts"
 import { transactionsRoute } from "./routes/transactions.ts"
 import { usersRoute } from "./routes/users.ts"
 import {
@@ -53,6 +56,9 @@ const routes = app
   .route("/api/v1/transactions", transactionsRoute)
   .route("/api/v1/holdings", holdingsRoute)
   .route("/api/v1/stock-splits", stockSplitsRoute)
+  .route("/api/v1/dividends", dividendsRoute)
+  .route("/api/v1/portfolio", portfolioRoute)
+  .route("/api/v1/symbols", symbolsRoute)
 
 export type AppType = typeof routes
 export default app

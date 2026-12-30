@@ -70,10 +70,10 @@ export async function createTransaction(tx: Tx, userId: number, input: Transacti
 export async function listTransactions(
   tx: Executor,
   userId: number,
-  { symbol, accountId }: { symbol?: string; accountId?: number } = {}
+  { symbol, accountId, limit }: { symbol?: string; accountId?: number; limit?: number } = {}
 ) {
   if (accountId !== undefined) await ensureAccountExists(tx, userId, accountId)
-  return tx
+  const query = tx
     .select({ transaction: transactions, stock_name: stocks.name, account_name: accounts.name })
     .from(transactions)
     .innerJoin(stocks, eq(transactions.symbol, stocks.symbol))
@@ -86,7 +86,9 @@ export async function listTransactions(
       )
     )
     .orderBy(desc(transactions.transaction_date), desc(transactions.transaction_id))
-    .then((rows) => rows.map(({ transaction, ...names }) => ({ ...transaction, ...names })))
+    .$dynamic()
+  const rows = await (limit === undefined ? query : query.limit(limit))
+  return rows.map(({ transaction, ...names }) => ({ ...transaction, ...names }))
 }
 
 /**

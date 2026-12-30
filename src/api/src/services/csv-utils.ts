@@ -1,7 +1,9 @@
 /**
  * SBI証券からエクスポートしたCSVをパースする際の共通関数・定数
  */
-import { jstDate } from "../utils/datetime.ts"
+import { parse } from "csv-parse/sync"
+import { parseFiniteNumber } from "../utils/number.ts"
+import { InvalidRequestError } from "./errors.ts"
 
 // 投資信託名からシンボルへのマッピング
 const FUND_SYMBOL_MAP: Record<string, string> = {
@@ -26,12 +28,22 @@ export function isEmpty(val: unknown): boolean {
   return ["", "--", "nan", "None"].includes(String(val).trim())
 }
 
-/** 桁区切りのカンマを含む文字列を数値に変える。空なら default */
+/** 桁区切りのカンマを含む数値を読む。空なら default、数値でなければ例外 */
 export function toNumber(val: unknown, defaultValue = 0): number {
-  if (isEmpty(val)) return defaultValue
-  const num = Number(String(val).replaceAll(",", "").trim())
-  if (Number.isNaN(num)) throw new Error(`数値として解釈できません: ${val}`)
-  return num
+  return isEmpty(val) ? defaultValue : parseFiniteNumber(val)
+}
+
+/** 必須の数値を読む。空や数値でなければ例外 */
+export function requiredNumber(val: unknown, label: string): number {
+  if (isEmpty(val)) throw new Error(`${label}が空です`)
+  return parseFiniteNumber(val)
+}
+
+/** 数量を読む。投資信託は万口単位なので口数（÷10000）にする。正の数でなければ例外 */
+export function parseQuantity(val: unknown, isFund: boolean): number {
+  const quantity = requiredNumber(val, "数量")
+  if (quantity <= 0) throw new Error(`数量が正の数ではありません: ${quantity}`)
+  return isFund ? quantity / 10000 : quantity
 }
 
 /** ファンド名からシンボルを取得する。見つからなければ null */
@@ -39,8 +51,14 @@ export function getFundSymbol(fundName: string | null | undefined): string | nul
   return NORMALIZED_FUND_MAP.get((fundName ?? "").normalize("NFKC")) ?? null
 }
 
+/** 銘柄コードを決める。空ならファンド名から補完し、見つからなければ空文字 */
+export function resolveSymbol(code: string | null | undefined, name: string): string {
+  if (isEmpty(code)) return getFundSymbol(name) ?? ""
+  return (code as string).replace(/\.0$/, "")
+}
+
 /**
- * SBI証券CSVの日付を YYYY-MM-DD にする。空なら null
+ * SBI証券CSVの日付を YYYY-MM-DD にする。空なら null、日付でなければ例外
  * - YYYY年MM月DD日（外貨建て 約定日） / YYYY/MM/DD（円建て） / YY/MM/DD（外貨建て 国内受渡日）
  */
 export function parseDate(val: unknown): string | null {
@@ -58,32 +76,53 @@ export function parseDate(val: unknown): string | null {
   return date.toISOString().slice(0, 10)
 }
 
+/** 必須の日付を、日本時間の0時（JSTのISO 8601）として読む。空なら例外 */
+export function requiredJstDate(val: unknown, label: string): string {
+  const date = parseDate(val)
+  if (date === null) throw new Error(`${label}が空です`)
+  return `${date}T00:00:00+09:00`
+}
+
 /**
- * CSVのバイト列を文字列にする。UTF-8でなければCP932（WHATWGのShift_JIS）として読む
+ * CSVのバイト列を行に分ける。UTF-8でなければCP932（WHATWGのShift_JIS）として読む
  * - UTF-8は fatal で厳格に判定する。不正なバイトを置換文字にして通すと、CP932のCSVが文字化けしたまま取り込まれる
  */
-export function decodeCsvContent(content: Uint8Array): string {
+export function decodeCsvLines(content: Uint8Array): string[] {
   for (const encoding of ["utf-8", "shift_jis"]) {
     try {
-      return new TextDecoder(encoding, { fatal: true }).decode(content)
+      return new TextDecoder(encoding, { fatal: true }).decode(content).split(/\r\n|\r|\n/)
     } catch {}
   }
-  throw new Error("CSVの文字コードがutf-8でもcp932でもありません")
+  throw new InvalidRequestError("CSVの文字コードがutf-8でもcp932でもありません")
 }
 
-/** 行に分ける（改行コードは問わない） */
-export function splitLines(text: string): string[] {
-  return text.split(/\r\n|\r|\n/)
+export type CsvRecord = Record<string, string | undefined>
+
+/**
+ * ヘッダー行から下をCSVとして読み、列名→値の行にする
+ * - 必要な列がヘッダーに無ければ、CSV全体を拒否する（欠けた列を0や空として取り込まない）
+ * - 値はすべて文字列のまま（数値・日付の解釈は呼び出し側で行う）。列数が足りない行の欠けた値は undefined
+ */
+export function readCsvRecords(lines: string[], headerIndex: number, requiredColumns: string[]): CsvRecord[] {
+  let header: string[] = []
+  const records: CsvRecord[] = parse(lines.slice(headerIndex).join("\n"), {
+    columns: (names: string[]) => {
+      header = names
+      return names
+    },
+    skip_empty_lines: true,
+    relax_column_count: true,
+  })
+  const missing = requiredColumns.filter((column) => !header.includes(column))
+  if (missing.length) throw new InvalidRequestError(`CSVに必要な列がありません: ${missing.join(", ")}`)
+  return records
 }
 
-/** 差分検出用の日付キー。タイムゾーン付きはJSTの日付、無いものは書かれている日付 */
-export function dateKey(dateTime: string): string {
-  return jstDate(dateTime)
-}
-
-/** 差分検出のための多重集合の差。parsed から existing と同じキーを件数分だけ取り除く */
+/**
+ * 差分検出のための多重集合の差。parsed から existing と同じキーを件数分だけ取り除く
+ * - Pythonの Counter の差と同じく、キーごとに最初に現れた要素を残り件数ぶん返す
+ */
 export function subtractByKey<T>(parsed: T[], existingKeys: string[], keyOf: (item: T) => string): T[] {
-  // Pythonの Counter の差と同じく、キーごとに最初に現れた要素を残り件数ぶん返す
   const groups = new Map<string, { first: T; count: number }>()
   for (const item of parsed) {
     const key = keyOf(item)
@@ -98,4 +137,9 @@ export function subtractByKey<T>(parsed: T[], existingKeys: string[], keyOf: (it
   return [...groups.values()].flatMap(({ first, count }) =>
     Array.from({ length: Math.max(count, 0) }, () => first)
   )
+}
+
+/** 行の解析に失敗した理由をエラー一覧の文言にする */
+export function skipReason(error: unknown, name: string): string {
+  return `スキップ: ${error instanceof Error ? error.message : String(error)} - ${name}`
 }

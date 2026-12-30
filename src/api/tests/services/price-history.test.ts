@@ -44,3 +44,10 @@ it("データが無ければ空", () => {
   expect(aggregateToWeekly([])).toEqual([])
   expect(aggregateToMonthly([])).toEqual([])
 })
+
+it("入力の並びが日付順でなくても、日付順に並べてからまとめる", () => {
+  const shuffled = [...daily].reverse()
+
+  expect(aggregateToWeekly(shuffled)).toEqual(aggregateToWeekly(daily))
+  expect(aggregateToMonthly(shuffled)).toEqual(aggregateToMonthly(daily))
+})

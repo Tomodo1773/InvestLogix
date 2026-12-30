@@ -151,6 +151,8 @@ describe("verifyAccessToken", () => {
     ["not-json", 200, "<html></html>"],
     ["not-object", 200, []],
     ["no-keys", 200, { keys: [] }],
+    ["symmetric-key", 200, { keys: [{ kty: "oct", k: "c2VjcmV0", kid: KID }] }],
+    ["broken-rsa-key", 200, { keys: [{ kty: "RSA", kid: KID }] }],
   ])("公開鍵を取得できないときは信頼せず、失敗をキャッシュしないこと（%s）", async (_, status, body) => {
     // JWKSの取得結果はチームドメインごとにキャッシュされるため、他のテストと別のドメインにする
     const teamDomain = `${randomUUID()}.cloudflareaccess.com`

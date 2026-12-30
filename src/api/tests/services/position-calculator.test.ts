@@ -3,18 +3,23 @@ import { describe, expect, it } from "vitest"
 import { InsufficientHoldingQuantityError } from "../../src/services/errors.ts"
 import { replaySymbolTransactions, type TransactionLike } from "../../src/services/position-calculator.ts"
 
+// 金額・数量は小数点以下9桁まで一致を求める（toBeCloseTo の既定は2桁で、数量の誤差を見逃す）
+const DIGITS = 9
+
+/** DBの取引行に近い形。預り区分は計算に使わないが、口座内で区分を跨ぐケースを読み取れるよう残す */
 function fakeTx(
   transaction_id: number,
   account_id: number,
-  _accountType: string,
+  account_type: string,
   transaction_type: "buy" | "sell",
   quantity: number,
   price: number,
   transaction_date: string
-): TransactionLike {
+): TransactionLike & { account_type: string } {
   return {
     transaction_id,
     account_id,
+    account_type,
     transaction_type,
     quantity,
     price,
@@ -39,12 +44,12 @@ describe("replaySymbolTransactions", () => {
 
     const result = replaySymbolTransactions(txs, "8058")
 
-    expect(result.realized_pl_by_tx_id.get(2)).toBeCloseTo(2500.0)
-    expect(result.realized_pl_by_tx_id.get(4)).toBeCloseTo(4000.0)
-    expect(result.total.quantity).toBeCloseTo(60.0)
-    expect(result.total.average_cost).toBeCloseTo(150.0)
-    expect(result.total.total_cost).toBeCloseTo(9000.0)
-    expect(result.total.realized_pl).toBeCloseTo(6500.0)
+    expect(result.realized_pl_by_tx_id.get(2)).toBeCloseTo(2500.0, DIGITS)
+    expect(result.realized_pl_by_tx_id.get(4)).toBeCloseTo(4000.0, DIGITS)
+    expect(result.total.quantity).toBeCloseTo(60.0, DIGITS)
+    expect(result.total.average_cost).toBeCloseTo(150.0, DIGITS)
+    expect(result.total.total_cost).toBeCloseTo(9000.0, DIGITS)
+    expect(result.total.realized_pl).toBeCloseTo(6500.0, DIGITS)
   })
 
   it("全売却後に異なる単価で再購入しても過去の取得単価が残らないこと", () => {
@@ -56,10 +61,10 @@ describe("replaySymbolTransactions", () => {
 
     const result = replaySymbolTransactions(txs, "8058")
 
-    expect(result.total.quantity).toBeCloseTo(50.0)
-    expect(result.total.average_cost).toBeCloseTo(2000.0)
-    expect(result.total.total_cost).toBeCloseTo(100000.0)
-    expect(result.total.realized_pl).toBeCloseTo(20000.0)
+    expect(result.total.quantity).toBeCloseTo(50.0, DIGITS)
+    expect(result.total.average_cost).toBeCloseTo(2000.0, DIGITS)
+    expect(result.total.total_cost).toBeCloseTo(100000.0, DIGITS)
+    expect(result.total.realized_pl).toBeCloseTo(20000.0, DIGITS)
   })
 
   it("別口座間（親・子）では取得単価・売却可能数が独立していること", () => {
@@ -72,13 +77,13 @@ describe("replaySymbolTransactions", () => {
 
     const result = replaySymbolTransactions(txs, "8058")
 
-    expect(result.realized_pl_by_tx_id.get(3)).toBeCloseTo(25000.0)
-    expect(result.by_account.get(1)?.quantity).toBeCloseTo(50.0)
-    expect(result.by_account.get(1)?.total_cost).toBeCloseTo(50000.0)
-    expect(result.by_account.get(2)?.quantity).toBeCloseTo(100.0)
-    expect(result.by_account.get(2)?.total_cost).toBeCloseTo(200000.0)
-    expect(result.total.quantity).toBeCloseTo(150.0)
-    expect(result.total.total_cost).toBeCloseTo(250000.0)
+    expect(result.realized_pl_by_tx_id.get(3)).toBeCloseTo(25000.0, DIGITS)
+    expect(result.by_account.get(1)?.quantity).toBeCloseTo(50.0, DIGITS)
+    expect(result.by_account.get(1)?.total_cost).toBeCloseTo(50000.0, DIGITS)
+    expect(result.by_account.get(2)?.quantity).toBeCloseTo(100.0, DIGITS)
+    expect(result.by_account.get(2)?.total_cost).toBeCloseTo(200000.0, DIGITS)
+    expect(result.total.quantity).toBeCloseTo(150.0, DIGITS)
+    expect(result.total.total_cost).toBeCloseTo(250000.0, DIGITS)
 
     // 口座1の残50株に対し60株売却はエラー（口座2の100株と合算されない）
     const txsOver = [...txs, fakeTx(4, 1, "特定", "sell", 60.0, 1500.0, "2024-07-01")]
@@ -93,10 +98,10 @@ describe("replaySymbolTransactions", () => {
 
     const result = replaySymbolTransactions(txs, "JP90C000J569")
 
-    expect(result.realized_pl_by_tx_id.get(2)).toBeCloseTo(190000.0)
-    expect(result.by_account.get(1)?.quantity).toBeCloseTo(0.5)
-    expect(result.by_account.get(1)?.average_cost).toBeCloseTo(10000.0)
-    expect(result.total.quantity).toBeCloseTo(0.5)
+    expect(result.realized_pl_by_tx_id.get(2)).toBeCloseTo(190000.0, DIGITS)
+    expect(result.by_account.get(1)?.quantity).toBeCloseTo(0.5, DIGITS)
+    expect(result.by_account.get(1)?.average_cost).toBeCloseTo(10000.0, DIGITS)
+    expect(result.total.quantity).toBeCloseTo(0.5, DIGITS)
   })
 
   it("過去日付の買付を後から追加しても時系列順にリプレイされ実現損益が正しくなること", () => {
@@ -110,9 +115,9 @@ describe("replaySymbolTransactions", () => {
     const result = replaySymbolTransactions(txs, "8058")
 
     // 移動平均1500円に対し2500円で100株売却 → +100,000円
-    expect(result.realized_pl_by_tx_id.get(3)).toBeCloseTo(100000.0)
-    expect(result.total.quantity).toBeCloseTo(100.0)
-    expect(result.total.average_cost).toBeCloseTo(1500.0)
+    expect(result.realized_pl_by_tx_id.get(3)).toBeCloseTo(100000.0, DIGITS)
+    expect(result.total.quantity).toBeCloseTo(100.0, DIGITS)
+    expect(result.total.average_cost).toBeCloseTo(1500.0, DIGITS)
   })
 
   it("同日売買で売却IDが買付IDより先でも、買付→売却の順でリプレイされること", () => {
@@ -124,8 +129,8 @@ describe("replaySymbolTransactions", () => {
 
     const result = replaySymbolTransactions(txs, "8058")
 
-    expect(result.realized_pl_by_tx_id.get(1)).toBeCloseTo(20000.0)
-    expect(result.total.quantity).toBeCloseTo(0.0)
-    expect(result.total.total_cost).toBeCloseTo(0.0)
+    expect(result.realized_pl_by_tx_id.get(1)).toBeCloseTo(20000.0, DIGITS)
+    expect(result.total.quantity).toBe(0)
+    expect(result.total.total_cost).toBe(0)
   })
 })

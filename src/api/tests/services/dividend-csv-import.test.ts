@@ -60,6 +60,31 @@ describe("parseDividendCsvContent", () => {
     expect(errors[0]).toContain("シンボル不明")
   })
 
+  it.each([
+    [
+      "数量が数値でない",
+      `"2024/03/15","特定","株式","テスト 1234","abc","100"`,
+      "数値として解釈できません: abc",
+    ],
+    ["数量が空", `"2024/03/15","特定","株式","テスト 1234","","100"`, "数量が空です"],
+    ["受渡日が空", `"","特定","株式","テスト 1234","100","100"`, "受渡日が空です"],
+    ["受取額が空", `"2024/03/15","特定","株式","テスト 1234","100","--"`, "受取額が空です"],
+  ])("不正な値の行は取り込まず、理由を記録する（%s）", (_, row, reason) => {
+    const ok = `"2024/03/15","特定","株式","三菱商事 8058","100","25000"`
+
+    const { dividends, errors } = parseDividendCsvContent(encode(`${HEADER}\n${row}\n${ok}`))
+
+    expect(dividends.map((d) => d.symbol)).toEqual(["8058"])
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain(reason)
+  })
+
+  it("必要な列が欠けたCSVは全体を拒否する", () => {
+    const csv = `"受渡日","口座","商品","銘柄名","受取額(税引後・円)"\n"2024/03/15","特定","株式","三菱商事 8058","25000"`
+
+    expect(() => parseDividendCsvContent(encode(csv))).toThrow("CSVに必要な列がありません: 数量")
+  })
+
   it("UTF-8でもCP932でもデコードできないバイト列はエラー", () => {
     expect(() => parseDividendCsvContent(Uint8Array.from([0x80, 0x81, 0xc0, 0xc1, 0xfe, 0xff]))).toThrow(
       "CSVの文字コード"

@@ -1,6 +1,8 @@
 import { config } from "../config.ts"
 import { errorMessage, logger } from "../logger.ts"
+import { parseFiniteNumber } from "../utils/number.ts"
 import { ensureOk } from "./http.ts"
+import type { PriceRow } from "./price-history-repo.ts"
 
 const BASE_URL = "https://api.tiingo.com/tiingo/daily"
 const TIMEOUT_MS = 10_000
@@ -22,7 +24,7 @@ export async function fetchUsDailyPricesFromTiingo(
   symbol: string,
   startDate: string,
   endDate: string
-): Promise<DailyPrice[]> {
+): Promise<PriceRow[]> {
   if (!config.TIINGO_API_KEY) throw new Error("TIINGO_API_KEY が未設定です")
 
   const ticker = symbol.trim().toLowerCase()
@@ -43,12 +45,13 @@ export async function fetchUsDailyPricesFromTiingo(
     throw error
   }
 
+  // 値が欠けた行は例外にする（0として保存すると正常な株価を上書きする）
   return rows.map((row) => ({
     date: String(row.date).slice(0, 10),
-    open: Number(row.adjOpen),
-    high: Number(row.adjHigh),
-    low: Number(row.adjLow),
-    close: Number(row.adjClose),
-    volume: Math.trunc(Number(row.adjVolume)),
+    open: parseFiniteNumber(row.adjOpen),
+    high: parseFiniteNumber(row.adjHigh),
+    low: parseFiniteNumber(row.adjLow),
+    close: parseFiniteNumber(row.adjClose),
+    volume: Math.trunc(parseFiniteNumber(row.adjVolume)),
   }))
 }

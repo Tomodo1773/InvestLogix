@@ -1,13 +1,7 @@
 /** CSV共通ユーティリティのテスト */
 import { describe, expect, it } from "vitest"
-import {
-  dateKey,
-  decodeCsvContent,
-  getFundSymbol,
-  isEmpty,
-  splitLines,
-  toNumber,
-} from "../../src/services/csv-utils.ts"
+import { decodeCsvLines, getFundSymbol, isEmpty, toNumber } from "../../src/services/csv-utils.ts"
+import { jstDate } from "../../src/utils/datetime.ts"
 
 describe("isEmpty", () => {
   it.each([
@@ -70,7 +64,7 @@ describe("getFundSymbol", () => {
 
 describe("decodeCsvContent", () => {
   it("UTF-8", () => {
-    const lines = splitLines(decodeCsvContent(new TextEncoder().encode("日本語,テスト\n1,2")))
+    const lines = decodeCsvLines(new TextEncoder().encode("日本語,テスト\n1,2"))
     expect(lines).toHaveLength(2)
     expect(lines[0]).toContain("日本語")
   })
@@ -80,28 +74,28 @@ describe("decodeCsvContent", () => {
     const content = Uint8Array.from([
       0x93, 0xfa, 0x96, 0x7b, 0x8c, 0xea, 0x2c, 0x83, 0x65, 0x83, 0x58, 0x83, 0x67, 0x0a, 0x31, 0x2c, 0x32,
     ])
-    const lines = splitLines(decodeCsvContent(content))
+    const lines = decodeCsvLines(content)
     expect(lines).toHaveLength(2)
     expect(lines[0]).toContain("日本語")
   })
 
   it("UTF-8でもCP932でもデコードできない不正なバイト列はエラー", () => {
     const content = Uint8Array.from([0x80, 0x81, 0xc0, 0xc1, 0xfe, 0xff])
-    expect(() => decodeCsvContent(content)).toThrow("CSVの文字コード")
+    expect(() => decodeCsvLines(content)).toThrow("CSVの文字コード")
   })
 })
 
-describe("dateKey", () => {
+describe("差分検出の日付キー（jstDate）", () => {
   it("タイムゾーンなしは書かれた日付のまま", () => {
-    expect(dateKey("2024-01-15T00:00:00")).toBe("2024-01-15")
+    expect(jstDate("2024-01-15T00:00:00")).toBe("2024-01-15")
   })
 
   it("UTCはJSTへ変換してから日付を取る", () => {
     // UTCからJSTへ変換されるので、日付が変わる可能性がある
-    expect(dateKey("2024-01-15T10:00:00+00:00").startsWith("2024-01-15")).toBe(true)
+    expect(jstDate("2024-01-15T10:00:00+00:00").startsWith("2024-01-15")).toBe(true)
   })
 
   it("JSTの深夜も同じ日付", () => {
-    expect(dateKey("2024-01-15T23:00:00+09:00")).toBe("2024-01-15")
+    expect(jstDate("2024-01-15T23:00:00+09:00")).toBe("2024-01-15")
   })
 })

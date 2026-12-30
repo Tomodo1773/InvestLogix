@@ -1,5 +1,6 @@
 /** 株価時系列（日足・週足・月足）の組み立て */
 import { addDays } from "../utils/datetime.ts"
+import { compareText } from "../utils/text.ts"
 import type { PriceRow } from "./price-history-repo.ts"
 
 export type PriceDataPoint = Omit<PriceRow, "volume"> & { volume: number }
@@ -19,10 +20,11 @@ const weekEndingMonday: PeriodLabel = (date) => {
 /** 月足のラベル: その月の1日（pandas の resample("MS") と同じ） */
 const monthStart: PeriodLabel = (date) => `${date.slice(0, 7)}-01`
 
-/** 日足（日付昇順）を期間ごとに 始値=最初・高値=最大・安値=最小・終値=最後・出来高=合計 でまとめる */
+/** 日足を期間ごとに 始値=最初・高値=最大・安値=最小・終値=最後・出来高=合計 でまとめる */
 function aggregate(data: PriceDataPoint[], label: PeriodLabel): PriceDataPoint[] {
   const bars = new Map<string, PriceDataPoint>()
-  for (const row of data) {
+  // 始値・終値を取り違えないよう、取得元の並びに頼らず日付順にしてからまとめる
+  for (const row of data.toSorted((a, b) => compareText(a.date, b.date))) {
     const key = label(row.date)
     const bar = bars.get(key)
     if (!bar) {

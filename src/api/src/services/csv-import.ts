@@ -4,17 +4,21 @@
 import { logger } from "../logger.ts"
 import { addDays, epochMicros, jstDate } from "../utils/datetime.ts"
 import { roundHalfEven } from "../utils/number.ts"
-import { readCsvRecords } from "./csv-records.ts"
+import { compareText } from "../utils/text.ts"
 import {
-  dateKey,
-  decodeCsvContent,
-  getFundSymbol,
-  isEmpty,
+  type CsvRecord,
+  decodeCsvLines,
   parseDate,
-  splitLines,
+  parseQuantity,
+  readCsvRecords,
+  requiredJstDate,
+  requiredNumber,
+  resolveSymbol,
+  skipReason,
   subtractByKey,
   toNumber,
 } from "./csv-utils.ts"
+import { InvalidRequestError } from "./errors.ts"
 
 /** CSVからパースされた取引データ */
 export type ParsedTransaction = {
@@ -51,6 +55,27 @@ const CUSTODY_ALIASES: Record<string, string> = {
   "NISA(つ)": "NISA(つみたて投資枠)",
   NISA: "NISA(成長投資枠)",
 }
+const DOMESTIC_COLUMNS = [
+  "約定日",
+  "銘柄",
+  "銘柄コード",
+  "取引",
+  "預り",
+  "約定数量",
+  "約定単価",
+  "手数料/諸経費等",
+  "税額",
+]
+const FOREIGN_REQUIRED_COLUMNS = [
+  "国内約定日",
+  "通貨",
+  "銘柄名",
+  "取引",
+  "預り区分",
+  "約定数量",
+  "約定単価",
+  "受渡金額",
+]
 // 外貨建てCSVの列名を円建てCSVに揃える
 const FOREIGN_COLUMNS: Record<string, string> = {
   国内約定日: "約定日",
@@ -76,7 +101,7 @@ function transactionKey(tx: {
   return JSON.stringify([
     tx.symbol,
     tx.transaction_type,
-    dateKey(tx.transaction_date),
+    jstDate(tx.transaction_date),
     tx.account_type,
     roundHalfEven(tx.quantity, 4),
     priceKey,
@@ -88,11 +113,6 @@ function extractTicker(name: string): string {
   return /\s([A-Z]+)\s*\/\s*/.exec(name)?.[1] ?? ""
 }
 
-function normalizeCode(code: string | null, name: string): string {
-  if (isEmpty(code)) return getFundSymbol(name) ?? ""
-  return (code as string).replace(/\.0$/, "")
-}
-
 function normalizeTradeType(raw: string | undefined): "買付" | "売却" | "形式外" {
   if (raw !== undefined && BUY_TYPES.includes(raw)) return "買付"
   if (raw !== undefined && SELL_TYPES.includes(raw)) return "売却"
@@ -101,91 +121,43 @@ function normalizeTradeType(raw: string | undefined): "買付" | "売却" | "形
 
 /**
  * 約定履歴CSVのバイト列をパースする
- * - 戻り値の errors はスキップした行の理由。CSV全体が不正なときは例外
+ * - 戻り値の errors はスキップした行の理由（形式外の取引・シンボル不明・不正な数値や日付）
+ * - 文字コード・ヘッダー・必要な列が不正なときは CSV 全体を拒否する（InvalidRequestError）
  */
 export function parseCsvContent(content: Uint8Array): {
   transactions: ParsedTransaction[]
   errors: string[]
 } {
-  const errors: string[] = []
-  const lines = splitLines(decodeCsvContent(content))
-
+  const lines = decodeCsvLines(content)
   const headerIndex = lines.findIndex((line) => line.startsWith("約定日") || line.startsWith("国内約定日"))
   if (headerIndex === -1) {
     logger.error("CSVヘッダー検出エラー", { action: "parse_csv", error: "header_not_found" })
-    throw new Error("CSV内に約定日または国内約定日ヘッダが見つかりませんでした")
+    throw new InvalidRequestError("CSV内に約定日または国内約定日ヘッダが見つかりませんでした")
   }
   // 外貨建てCSVか円建てCSVかを判定
   const isForeign = lines[headerIndex].startsWith("国内約定日")
+  const records = readCsvRecords(lines, headerIndex, isForeign ? FOREIGN_REQUIRED_COLUMNS : DOMESTIC_COLUMNS)
 
   const transactions: ParsedTransaction[] = []
+  const errors: string[] = []
   let zeroQuantityRows = 0
-
-  for (const raw of readCsvRecords(lines, headerIndex)) {
+  for (const raw of records) {
     const row = isForeign
       ? Object.fromEntries(Object.entries(raw).map(([k, v]) => [FOREIGN_COLUMNS[k] ?? k, v]))
       : raw
     const name = row.銘柄 ?? ""
-    const currency = isForeign ? (row.通貨 ?? "") : "日本円"
-
-    // 銘柄コード: 外貨建ては銘柄名のティッカー、円建ては銘柄コード列（投資信託はファンド名から変換）
-    let code: string | null
-    if (isForeign) {
-      code = extractTicker(name)
-    } else {
-      code = row.銘柄コード ?? ""
-      if (code === "" || code === "--") code = getFundSymbol(name)
-    }
-    const symbol = normalizeCode(code, name)
-
-    // 数量（投資信託は万口単位なので10000で割る）
-    const rawQuantity = row.約定数量
-    let quantity = isEmpty(rawQuantity) ? 0 : Number((rawQuantity as string).replaceAll(",", ""))
-    if ((row.取引 ?? "nan").startsWith("投信")) quantity /= 10000
-
-    const unitPrice = toNumber(row.約定単価)
-    let price: number | null = unitPrice
-    let usdPrice: number | null = null
-    if (isForeign) {
-      // 約定数量が0の行は除外（ゼロ除算防止）
-      if (quantity === 0) {
+    try {
+      // 約定数量が0の外貨建て行は取引として扱わない（ゼロ除算も防ぐ）
+      if (isForeign && toNumber(row.約定数量) === 0) {
         zeroQuantityRows += 1
         continue
       }
-      // 外貨建ての約定単価はドル価格。円決済なら受渡金額から円単価を出す。ドル決済は為替で後から補完する
-      usdPrice = unitPrice
-      price = currency === "日本円" ? toNumber(row["受渡金額/決済損益"]) / quantity : null
+      const result = parseTransactionRow(row, isForeign)
+      if (typeof result === "string") errors.push(`スキップ: ${result} - ${name}`)
+      else transactions.push(result)
+    } catch (error) {
+      errors.push(skipReason(error, name))
     }
-
-    const type = normalizeTradeType(row.取引)
-    const tradeDate = parseDate(row.約定日)
-    const settlementDate = "受渡日" in row ? parseDate(row.受渡日) : null
-    const custody = row.預り === undefined ? "" : row.預り.replaceAll("/", "").trim()
-
-    if (type === "形式外") {
-      errors.push(`スキップ: 形式外の取引 - ${name}`)
-      continue
-    }
-    if (!symbol) {
-      errors.push(`スキップ: シンボル不明 - ${name}`)
-      continue
-    }
-
-    transactions.push({
-      symbol,
-      name,
-      transaction_type: type,
-      quantity: roundHalfEven(quantity, 4),
-      price: price === null ? null : roundHalfEven(price, 2),
-      usd_price: usdPrice === null ? null : roundHalfEven(usdPrice, 4),
-      account_type: CUSTODY_ALIASES[custody] ?? custody,
-      fee: isForeign ? 0 : toNumber(row["手数料/諸経費等"], 0),
-      tax: isForeign ? 0 : toNumber(row.税額, 0),
-      // SBI CSVの日付は日本時間の日付として扱う
-      transaction_date: `${tradeDate}T00:00:00+09:00`,
-      settlement_date: settlementDate,
-      settlement_currency: currency,
-    })
   }
 
   if (zeroQuantityRows) {
@@ -197,6 +169,44 @@ export function parseCsvContent(content: Uint8Array): {
     skipped_count: errors.length,
   })
   return { transactions, errors }
+}
+
+/** 1行を取引にする。取り込まない行は理由の文字列を返し、値が不正なら例外 */
+function parseTransactionRow(row: CsvRecord, isForeign: boolean): ParsedTransaction | string {
+  const name = row.銘柄 ?? ""
+  const type = normalizeTradeType(row.取引)
+  if (type === "形式外") return "形式外の取引"
+  // 銘柄コード: 外貨建ては銘柄名のティッカー、円建ては銘柄コード列（投資信託はファンド名から補完）
+  const symbol = resolveSymbol(isForeign ? extractTicker(name) : row.銘柄コード, name)
+  if (!symbol) return "シンボル不明"
+
+  const quantity = parseQuantity(row.約定数量, (row.取引 ?? "").startsWith("投信"))
+  const unitPrice = requiredNumber(row.約定単価, "約定単価")
+  const currency = isForeign ? (row.通貨 ?? "") : "日本円"
+  // 外貨建ての約定単価はドル価格。円決済なら受渡金額から円単価を出す。ドル決済は為替で後から補完する
+  const usdPrice = isForeign ? unitPrice : null
+  const price = !isForeign
+    ? unitPrice
+    : currency === "日本円"
+      ? requiredNumber(row["受渡金額/決済損益"], "受渡金額") / quantity
+      : null
+  const custody = (row.預り ?? "").replaceAll("/", "").trim()
+
+  return {
+    symbol,
+    name,
+    transaction_type: type,
+    quantity: roundHalfEven(quantity, 4),
+    price: price === null ? null : roundHalfEven(price, 2),
+    usd_price: usdPrice === null ? null : roundHalfEven(usdPrice, 4),
+    account_type: CUSTODY_ALIASES[custody] ?? custody,
+    fee: isForeign ? 0 : toNumber(row["手数料/諸経費等"]),
+    tax: isForeign ? 0 : toNumber(row.税額),
+    // SBI CSVの日付は日本時間の日付として扱う
+    transaction_date: requiredJstDate(row.約定日, "約定日"),
+    settlement_date: parseDate(row.受渡日),
+    settlement_currency: currency,
+  }
 }
 
 /**
@@ -221,7 +231,7 @@ export function applyUsdjpyRates(
     }
     const rate = findRateOnOrBefore(jstDate(tx.transaction_date), ratesByDate)
     if (rate === undefined) {
-      errors.push(`スキップ: 為替レート不明 - ${tx.name} (${dateKey(tx.transaction_date)})`)
+      errors.push(`スキップ: 為替レート不明 - ${tx.name} (${jstDate(tx.transaction_date)})`)
       continue
     }
     transactions.push({ ...tx, price: roundHalfEven(tx.usd_price * rate, 2) })
@@ -270,9 +280,4 @@ export function detectNewTransactions(
     parsed_count: parsed.length,
   })
   return newTransactions
-}
-
-/** 文字列をコード単位順で比べる（基本多言語面の文字ではPythonの文字列比較と同じ順） */
-export function compareText(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0
 }

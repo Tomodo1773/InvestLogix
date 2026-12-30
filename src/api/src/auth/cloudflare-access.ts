@@ -7,7 +7,7 @@
  *
  * このモジュールは外部トークンの検証だけを担当する。アプリ内ユーザーへの解決は user-context.ts が行う。
  */
-import { createLocalJWKSet, decodeProtectedHeader, type JSONWebKeySet, jwtVerify } from "jose"
+import { createLocalJWKSet, decodeProtectedHeader, importJWK, type JSONWebKeySet, jwtVerify } from "jose"
 import { config } from "../config.ts"
 import { ensureOk } from "../services/http.ts"
 import { timedCache } from "../utils/cache.ts"
@@ -26,7 +26,7 @@ export type AccessIdentity = { email: string }
 
 /**
  * チームの公開鍵（JWKS）を取得する
- * - 取得や形式の失敗は例外にしてキャッシュしない。鍵が1つも無い応答も信頼できないので失敗扱い
+ * - 取得や形式の失敗は例外にしてキャッシュしない。使える鍵が1つも無い応答も信頼できないので失敗扱い
  * - 未知のkidで取得し直すことはしない。偽のkidを大量に送られても Cloudflare へ問い合わせが増えない
  */
 const fetchJwks = timedCache(JWKS_CACHE_SECONDS, async (teamDomain: string) => {
@@ -34,7 +34,20 @@ const fetchJwks = timedCache(JWKS_CACHE_SECONDS, async (teamDomain: string) => {
     signal: AbortSignal.timeout(JWKS_TIMEOUT_MS),
   })
   const jwks = (await ensureOk(response, "Cloudflare Access JWKS").json()) as JSONWebKeySet | null
-  if (!Array.isArray(jwks?.keys) || jwks.keys.length === 0) throw new Error("JWKSに公開鍵がありません")
+  if (!Array.isArray(jwks?.keys)) throw new Error("JWKSに公開鍵がありません")
+  // RS256の公開鍵として読めるものが1つも無ければ、取得失敗として扱う（使えない鍵を1時間キャッシュしない）
+  // （joseの importJWK は対称鍵(oct)をアルゴリズムと無関係に受け付けるため、RSAであることも確かめる）
+  const usable = await Promise.all(
+    jwks.keys.map(
+      (jwk) =>
+        jwk.kty === "RSA" &&
+        importJWK(jwk, "RS256").then(
+          () => true,
+          () => false
+        )
+    )
+  )
+  if (!usable.includes(true)) throw new Error("JWKSにRS256の公開鍵がありません")
   return createLocalJWKSet(jwks)
 })
 

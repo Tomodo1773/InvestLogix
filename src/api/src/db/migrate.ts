@@ -14,6 +14,8 @@ export async function migrate(sql: postgres.Sql): Promise<string[]> {
     filename text PRIMARY KEY,
     applied_at timestamptz NOT NULL DEFAULT now()
   )`
+  // ポリシーを持たないRLSで所有者以外を締め出す。SupabaseのData APIからも読めないようにする
+  await sql`ALTER TABLE public.schema_migrations ENABLE ROW LEVEL SECURITY`
   const applied = new Set((await sql`SELECT filename FROM public.schema_migrations`).map((r) => r.filename))
   const pending = (await readdir(MIGRATIONS_DIR)).filter((f) => f.endsWith(".sql") && !applied.has(f)).sort()
 

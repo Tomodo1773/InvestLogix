@@ -2,7 +2,7 @@ import { count, eq } from "drizzle-orm"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { withUserTransaction } from "../../src/db/index.ts"
 import { accounts, users } from "../../src/db/schema.ts"
-import { appDatabase, ownerDatabase } from "../helpers.ts"
+import { appDatabase, ownerDatabase, resetDatabase } from "../helpers.ts"
 
 const owner = ownerDatabase()
 const app = appDatabase()
@@ -10,6 +10,7 @@ let alice: number
 let bob: number
 
 beforeAll(async () => {
+  await resetDatabase(owner)
   const inserted = await owner.db
     .insert(users)
     .values([
@@ -25,8 +26,6 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await owner.db.delete(accounts)
-  await owner.db.delete(users)
   await Promise.all([owner.client.end(), app.client.end()])
 })
 

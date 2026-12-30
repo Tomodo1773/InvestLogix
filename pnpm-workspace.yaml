@@ -1,0 +1,17 @@
+packages:
+  - src/api
+  - src/web
+
+allowBuilds:
+  # testcontainers が使う docker-modem の任意依存。ネイティブビルドなしでも動く
+  cpu-features: false
+  esbuild: false
+  protobufjs: false
+  ssh2: false
+  workerd: false
+minimumReleaseAge: 10080
+trustLockfile: true
+minimumReleaseAgeExclude:
+  - vite
+  - rolldown
+  - "@rolldown/*"

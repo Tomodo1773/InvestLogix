@@ -61,7 +61,8 @@ export function getPLColorClass(value: number | null | undefined): string {
   return value >= 0 ? "text-success" : "text-destructive"
 }
 
-export function formatDate(dateString: string): string {
+export function formatDate(dateString: string | null): string {
+  if (dateString === null) return ""
   const date = new Date(dateString)
   if (Number.isNaN(date.getTime())) {
     return ""

@@ -33,8 +33,8 @@ resource "google_cloud_run_v2_service" "mcp" {
       }
 
       env {
-        name  = "APP_MODULE"
-        value = "stock.mcp.app:app"
+        name  = "APP_TARGET"
+        value = "mcp"
       }
       env {
         name  = "ENVIRONMENT"

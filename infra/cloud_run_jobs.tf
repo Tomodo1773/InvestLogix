@@ -11,12 +11,12 @@ resource "google_cloud_run_v2_job" "jobs" {
     template {
       service_account = google_service_account.jobs_runtime.email
       timeout         = "1800s"
-      max_retries     = 1
+      max_retries     = each.value.max_retries
 
       containers {
         image   = var.image_uri
-        command = ["python"]
-        args    = ["-m", each.value]
+        command = ["node"]
+        args    = [each.value.script]
 
         resources {
           limits = {
@@ -25,6 +25,8 @@ resource "google_cloud_run_v2_job" "jobs" {
           }
         }
 
+        # Cloud Run Jobs は HTTP 経由の認証を持たないため、CF_ACCESS_* を必須にする
+        # ENVIRONMENT=production は付けない（ログ形式は ENVIRONMENT に依らず JSON）。
         env {
           name  = "DB_USER"
           value = var.db_user
@@ -72,7 +74,7 @@ resource "google_cloud_run_v2_job" "jobs" {
   depends_on = [google_secret_manager_secret_iam_member.jobs_runtime]
 
   lifecycle {
-    # Cloud Build 自動デプロイ後に scripts/update-cloud-run-jobs.sh が image を更新するため
+    # main への push で api-cd.yml（gcloud run jobs update）が image を更新するため
     # Terraform 側は image とラベルを無視する。
     ignore_changes = [
       template[0].template[0].containers[0].image,

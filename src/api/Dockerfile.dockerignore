@@ -1,0 +1,9 @@
+# コンテキストはリポジトリルート。必要なものだけを送る
+*
+!package.json
+!pnpm-workspace.yaml
+!pnpm-lock.yaml
+!src/api/package.json
+!src/web/package.json
+!src/api/src
+!src/api/migrations

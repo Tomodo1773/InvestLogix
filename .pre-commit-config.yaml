@@ -1,20 +1,12 @@
+# 手動で `pre-commit run --all-files` するための設定（CIでは ci.yml の `pnpm run lint` が同じ検査をする）。
+# コミット時のフックは .githooks/pre-commit（指示ファイルの同期チェック）で、core.hooksPath を設定すると
+# `pre-commit install` は使えないため、両者は併用せずこちらは手動実行に限る。
 repos:
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    # Ruff version. src/api/uv.lock のruffと揃える
-    rev: v0.16.9
-    hooks:
-      # Run the linter.
-      - id: ruff
-        args: [--fix]
-      # Run the formatter.
-      - id: ruff-format
-
-  # Frontend checks (src/web)
+  # リント・フォーマット（Biome）。設定はルートの biome.json、バージョンはルートの package.json に従う
   - repo: local
     hooks:
-      - id: pnpm-check
-        name: pnpm check (src/web)
-        entry: bash -c 'cd src/web && pnpm check'
+      - id: biome
+        name: biome check
+        entry: pnpm exec biome check --write --no-errors-on-unmatched --files-ignore-unknown=true
         language: system
-        files: ^src/web/
-        pass_filenames: false
+        types_or: [ts, tsx, javascript, jsx, json, css]

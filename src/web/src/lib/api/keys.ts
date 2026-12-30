@@ -6,7 +6,7 @@
  * 更新系の処理から「どのキャッシュを落とすべきか」を表明できなくなる。
  * キーはここだけで定義する。
  */
-export const withAccountQuery = (base: string, accountId: number | null | undefined) => {
+const withAccountQuery = (base: string, accountId: number | null | undefined) => {
   if (accountId == null) return base
   const sep = base.includes("?") ? "&" : "?"
   return `${base}${sep}account_id=${encodeURIComponent(String(accountId))}`

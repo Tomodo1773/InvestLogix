@@ -1,3 +1,0 @@
-"""
-Authentication tests package
-"""

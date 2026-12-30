@@ -28,48 +28,10 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint"
 
-  api:
+  # リント・フォーマット（Biome）と、API・Webの型検査・未使用検出（tsc・knip）
+  check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: src/api
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-python@v7.1.0
-        with:
-          python-version: "3.13"
-
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.9.21"
-
-      - uses: socketdev/action@9ba0dc64cc8718a5e775c1cbcad779f4788bf6a6 # v1.4.0
-        with:
-          mode: firewall
-
-      # --locked で pyproject.toml と uv.lock の不整合を検出する。以降は --no-sync で再同期を防ぐ
-      - name: Install dependencies
-        run: sfw uv sync --locked
-
-      # ruffのバージョンはuv.lockを唯一の情報源とする（CI・pre-commit・ローカルで揃える）
-      - name: Lint and format
-        run: |
-          uv run --no-sync ruff check
-          uv run --no-sync ruff format --check --diff
-
-      - name: Unit and integration tests
-        run: uv run --no-sync pytest -n auto
-
-  web:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: src/web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,13 +39,14 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          package_json_file: src/web/package.json
+          package_json_file: package.json
 
+      # 本番イメージ（src/api/Dockerfile）と同じNodeで動かす
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: "22.24.0"
           cache: "pnpm"
-          cache-dependency-path: "src/web/pnpm-lock.yaml"
+          cache-dependency-path: "pnpm-lock.yaml"
 
       - uses: socketdev/action@9ba0dc64cc8718a5e775c1cbcad779f4788bf6a6 # v1.4.0
         with:
@@ -92,15 +55,42 @@ jobs:
       - name: Install dependencies
         run: sfw pnpm install --frozen-lockfile
 
-      - name: Lint, format, typecheck and knip
-        run: |
-          pnpm run ci
-          pnpm run typecheck
-          pnpm run knip
+      - name: Lint and format
+        run: pnpm run lint
 
-      - name: Unit tests
-        run: pnpm test
+      - name: Typecheck and knip
+        run: pnpm -r check
 
+  # API（実DBのコンテナ・別プロセスのジョブを含む）とWebの単体テスト
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: package.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.24.0"
+          cache: "pnpm"
+          cache-dependency-path: "pnpm-lock.yaml"
+
+      - uses: socketdev/action@9ba0dc64cc8718a5e775c1cbcad779f4788bf6a6 # v1.4.0
+        with:
+          mode: firewall
+
+      - name: Install dependencies
+        run: sfw pnpm install --frozen-lockfile
+
+      - name: Unit and integration tests
+        run: pnpm -r test
+
+  # 検証環境（src/api/src/local）を起動し、ビルドした画面を本番と同じWorker経由で操作する
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -109,23 +99,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v7.1.0
-        with:
-          python-version: "3.13"
-
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.9.21"
-
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          package_json_file: src/web/package.json
+          package_json_file: package.json
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: "22.24.0"
           cache: "pnpm"
-          cache-dependency-path: "src/web/pnpm-lock.yaml"
+          cache-dependency-path: "pnpm-lock.yaml"
 
       - uses: socketdev/action@9ba0dc64cc8718a5e775c1cbcad779f4788bf6a6 # v1.4.0
         with:
@@ -133,9 +115,8 @@ jobs:
 
       - name: Install dependencies
         run: |
-          (cd src/api && sfw uv sync --locked)
-          cd src/web
           sfw pnpm install --frozen-lockfile
+          cd src/web
           sfw pnpm exec playwright install chromium --only-shell
 
       - name: Browser tests
@@ -150,10 +131,62 @@ jobs:
           path: src/web/test-results/
           retention-days: 7
 
+  # 本番のDockerfileでイメージを作り、APIとMCPがそれぞれ起動して認証で入口を閉じていることを確かめる
+  docker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build -f src/api/Dockerfile -t investlogix-api:ci .
+
+      - name: Start API and MCP
+        run: |
+          for target in api mcp; do
+            port=$([ "$target" = api ] && echo 8080 || echo 8081)
+            docker run -d --name "$target" -p "$port:8080" \
+              -e ENVIRONMENT=production -e APP_TARGET="$target" \
+              -e CF_ACCESS_TEAM_DOMAIN=example.cloudflareaccess.com -e CF_ACCESS_AUD=ci \
+              investlogix-api:ci
+          done
+
+      # 認証の無い要求は、DBにも外部にも触れる前に401で止まる
+      - name: Check unauthenticated requests are rejected
+        run: |
+          check() {
+            local url=$1 status
+            for _ in $(seq 1 30); do
+              status=$(curl -s -o /dev/null -w "%{http_code}" -X "$2" "$url") && [ "$status" != 000 ] && break
+              sleep 1
+            done
+            echo "$2 $url -> $status"
+            [ "$status" = 401 ]
+          }
+          check http://127.0.0.1:8080/api/v1/users/me GET
+          check http://127.0.0.1:8081/mcp POST
+
+      - name: Check jobs and migrate load in production image
+        run: |
+          docker run --rm investlogix-api:ci node -e '
+            await import("./src/api/src/jobs/recalc-holdings.ts")
+            await import("./src/api/src/jobs/update-and-notify.ts")
+            await import("./src/api/src/jobs/reassign-account.ts")
+            await import("./src/api/src/db/migrate.ts")
+          '
+
+      - name: Show container logs
+        if: always()
+        run: |
+          docker logs api || true
+          docker logs mcp || true
+
   # 必須チェックに指定する名前。キャンセルやスキップも失敗にする
   build:
-    needs: [workflows, api, web, e2e]
+    needs: [workflows, check, test, e2e, docker-smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ join(needs.*.result, ',') }}" = success,success,success,success
+      - run: test "${{ join(needs.*.result, ',') }}" = success,success,success,success,success

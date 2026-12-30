@@ -53,8 +53,8 @@ export function StocksTable({ stocks, isLoading }: StocksTableProps) {
         bValue = b.currency
         break
       case "last_updated":
-        aValue = new Date(a.last_updated).getTime()
-        bValue = new Date(b.last_updated).getTime()
+        aValue = a.last_updated ? new Date(a.last_updated).getTime() : 0
+        bValue = b.last_updated ? new Date(b.last_updated).getTime() : 0
         break
     }
 

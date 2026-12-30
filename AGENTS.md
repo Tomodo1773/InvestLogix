@@ -38,21 +38,21 @@
 
 - 機能追加では、新しい振る舞いを検証するテストを追加・更新する。既存のテストで十分なら、どのテストで確認できるかをPRに書く
 - 不具合修正では、まず修正前に失敗する再現テストを書き、修正後に通ることを確認する
-- 利用者のデータを返すGETを足したら `tests/api/test_user_isolation.py` の一覧に加える
-- ジョブの追加・変更は `tests/integration/`、画面・Worker・APIのつなぎ目の変更は `src/web/e2e/` を検討する。既存のテストで確認できるなら増やさない
-- 外部APIを足すときは `src/api/local/fakes.py` に代替応答を足す。未登録の通信は検査が失敗する
-- 既存データを書き換えるマイグレーションは、直前の版にデータを入れてから適用するテストを書く（例: `tests/test_alembic_rls_migration.py`）
+- 利用者のデータを返すGETを足したら `src/api/tests/api/user-isolation.ts` の一覧に加える
+- ジョブの追加・変更は `src/api/tests/integration/`、画面・Worker・APIのつなぎ目の変更は `src/web/e2e/` を検討する。既存のテストで確認できるなら増やさない
+- 外部APIを足すときは `src/api/src/local/fakes.ts`（検証環境）と `src/api/tests/api/fixtures.ts`（テスト）に代替応答を足す。未登録の通信は検査が失敗する
+- 既存データを書き換えるマイグレーションは、直前の版にデータを入れてから適用するテストを書く（例: `src/api/tests/db/migrate.test.ts`）
 - 本番のコードにテスト用の分岐を作らない
 
 ### 手元で動かして確かめる
 
-画面、API、ジョブの振る舞いを変えたら、テストだけで済ませず、起動して自分で操作し、結果を見て直す。鍵は不要（Dockerは必要）。`src/api` で実行する。
+画面、API、ジョブの振る舞いを変えたら、テストだけで済ませず、起動して自分で操作し、結果を見て直す。鍵は不要（Dockerは必要）。リポジトリのルートで実行する。
 
 ```bash
-uv run python -m local dev                    # 検証用データ入りで起動。画面 http://127.0.0.1:5180、API :8010、MCP :8011
-uv run python -m local dev --built            # ビルドした画面を本番と同じWorker経由で配信する
-uv run python -m local job recalc_holdings    # 起動中の環境でジョブを実行（update_and_notify も可）
-uv run python -m local verify                 # PR前の一括検証（リント・型・全テスト・ブラウザ）
+pnpm local:dev                       # 検証用データ入りで起動。画面 http://127.0.0.1:5180、API :8010、MCP :8011
+pnpm local:dev --built               # ビルドした画面を本番と同じWorker経由で配信する
+pnpm local:job recalc_holdings       # 起動中の環境でジョブを実行（update_and_notify も可）
+sfw pnpm verify                      # PR前の一括検証（リント・型・全テスト・ブラウザ）
 ```
 
 - Slackへの投稿など外部へ送るはずだった内容は `src/api/.local/outbox.jsonl` に残る。`blocked: true` は代替応答が無い通信
@@ -64,7 +64,9 @@ uv run python -m local verify                 # PR前の一括検証（リント
 
 InvestLogixは、日本株と米国株のポートフォリオを管理するためのWebアプリケーションです。取引記録、保有株管理、配当管理、ポートフォリオ分析、Slack通知などの機能を提供します。
 
-- **バックエンド (src/api)**: FastAPIベースのREST API
+- **バックエンド (src/api)**: Hono（Node.js・TypeScript）ベースのREST APIとMCPサーバー
+
+ルートが pnpm ワークスペース（`src/api` と `src/web`）です。依存の追加・インストールはルートで行い、ロックファイルはルートの `pnpm-lock.yaml` だけです。
 - **フロントエンド (src/web)**: React + Vite ベースのSPA
 
 ## リポジトリ構成
@@ -72,17 +74,19 @@ InvestLogixは、日本株と米国株のポートフォリオを管理するた
 ```
 InvestLogix/
 ├── src/
-│   ├── api/                    # バックエンドAPI (FastAPI)
-│   │   ├── stock/              # メインアプリケーションコード
-│   │   ├── tests/              # テストコード
-│   │   ├── alembic/            # DBマイグレーション
-│   │   └── pyproject.toml      # Python依存関係
+│   ├── api/                    # バックエンドAPI (Hono)
+│   │   ├── src/                # メインアプリケーションコード（routes・services・mcp・jobs・db・auth）
+│   │   ├── src/local/          # 鍵なしで動かす検証環境（pnpm local:dev）
+│   │   ├── migrations/         # DBマイグレーション（SQL）
+│   │   ├── tests/              # テストコード（Vitest）
+│   │   ├── Dockerfile          # API・MCP・ジョブ共通のイメージ（ビルドはルートをコンテキストにする）
+│   │   └── package.json
 │   ├── web/                    # フロントエンド (React + Vite)
 │   │   ├── src/                # ソースコード
 │   │   └── package.json        # Node.js依存関係
-│   ├── scripts/                # データインポート等のスクリプト
-│   ├── Dockerfile              # APIのDockerイメージ
-│   └── docker-compose.yaml     # ローカル開発用のDocker構成
+│   ├── Dockerfile              # 開発用PostgreSQLのイメージ
+│   └── docker-compose.yaml     # 開発用PostgreSQL（pnpm devで使う場合）
+├── package.json / pnpm-workspace.yaml / pnpm-lock.yaml / biome.json  # ワークスペース共通
 ├── infra/                      # Google Cloud インフラ (OpenTofu)
 ├── csv/                        # データサンプル
 ├── samples/                    # SBI証券エクスポートcsvサンプル
@@ -98,13 +102,13 @@ InvestLogix/
 
 | ワークフロー | 説明 |
 |-------------|------|
-| `ci.yml` | 全検査（API・Web・ブラウザ）。`build` が結果を集約する |
+| `ci.yml` | 全検査。`check`（Biome・型・knip）、`test`（API・Web）、`e2e`（ブラウザ）、`docker-smoke`（本番イメージの起動確認）を `build` が集約する |
 | `api-cd.yml` | バックエンドのCloud Runへのデプロイ（main push時） |
 | `web-cd.yml` | フロントエンドのCloudflare Workersへのデプロイ（main push時） |
 | `codeql.yml` | CodeQLによるコード解析 |
 | `agent-docs-sync.yml` | 指示ファイルとスキルの同期チェック |
 
-Ruffのバージョンは `src/api/uv.lock` を唯一の情報源とします。CI（`ci.yml`）・pre-commit・ローカルの `uv run ruff` がすべて同じバージョンで動くよう、`.pre-commit-config.yaml` の `rev` も uv.lock のRuffに合わせて更新してください。
+Biomeのバージョンはルートの `package.json` を唯一の情報源とします。pre-commit（`.pre-commit-config.yaml`）もルートの `pnpm exec biome` を使います。
 
 ## フロントエンド (src/web)
 
@@ -120,7 +124,7 @@ React + Vite ベースのSPAです。Cloudflare Workers（Static Assets）でデ
 
 1. 実装計画を立てる。セッション内ですでにプランニングが終わっている場合は不要
 2. コードを実装する
-3. `sfw pnpm install` でSocket Firewallを通して依存関係を更新する
+3. ルートで `sfw pnpm install` を実行し、Socket Firewallを通して依存関係を更新する
 4. テストコードを実装する（`src/web/docs/testing-guide.md`を参照）
 5. `sfw pnpm check` を実行し、lint/format/typecheck/knipが通ることを確認する
 6. `sfw pnpm test`でテストを実行する
@@ -149,14 +153,11 @@ React + Vite ベースのSPAです。Cloudflare Workers（Static Assets）でデ
 
 ### コマンド
 
-**注意**: 以下のコマンドは `src/web` ディレクトリで実行する必要があります。
+**注意**: 以下のコマンドは `src/web` ディレクトリで実行する必要があります（依存関係のインストールだけはルート）。
 
 ```bash
-# 開発サーバーの起動
+# 開発サーバーの起動（/api は localhost:8000 のAPIへ転送する）
 pnpm dev
-
-# 依存関係のインストール（Socket Firewall経由）
-sfw pnpm install
 
 # ビルド
 sfw pnpm build
@@ -173,58 +174,50 @@ pnpm preview
 
 ## バックエンドAPI (src/api)
 
-FastAPIベースのREST APIです。PostgreSQLをデータベースとして使用し、非同期処理に対応しています。
+Hono ベースのREST APIとMCPサーバーです。Node.js 22.19 以上でTypeScriptを型除去のまま直接実行し（ビルド工程なし）、PostgreSQLへ Drizzle ORM（postgres.js）で接続します。API・MCP・ジョブは同じDockerイメージで動き、`APP_TARGET`（`api` / `mcp`）で起動するサーバーを切り替えます。
 
 ### 実装手順
 
 1. 実装計画を立てる。セッション内ですでにプランニングが終わっている場合は不要
 2. コードを実装する
-3. `sfw uv sync` でSocket Firewallを通して依存関係をインストールし、仮想環境を有効化する
+3. ルートで `sfw pnpm install` を実行し、Socket Firewallを通して依存関係をインストールする
 4. テストコードを実装する（`src/api/docs/testing-guide.md`を参照）
-5. `sfw uv run ruff format` でコードを整形する
-6. `sfw uv run ruff check --fix` でコードスタイルを整える
-7. api-test-runnerサブエージェントでテストを行う
-8. ドキュメント(AGENTS.md/CLAUDE.md, README.md)を更新する
-9. コミットする
+5. ルートで `sfw pnpm exec biome check --write .` を実行し、整形とリントを通す
+6. `sfw pnpm check`（型・knip）を通し、api-test-runnerサブエージェントでテストを行う
+7. ドキュメント(AGENTS.md/CLAUDE.md, README.md)を更新する
+8. コミットする
 
 ### 実装の指針
 
-- パッケージを追加するときはadd-python-packageスキルを利用すること
-- 設定値は `stock/database.py` の `Settings` に集約する
-- 複数口座（名義）は `accounts` テーブル（`nisa_type`: `adult` / `minor`）で管理し、`transactions` / `dividend` / `portfolio_history` から複合FK `(user_id, account_id)` で所有関係を保証する。`holdings` は `(user_id, symbol)` の全口座合算を保持し、ポジション・実現損益は `stock/services/position_calculator.py`（口座×銘柄ごとの時系列移動平均）と `holding_service.rebuild_position()` に一本化する。NISA年間投資枠は受渡日（`settlement_date`、未設定の過去分は約定日フォールバック）基準で集計する
+- パッケージを追加するときはadd-npm-packageスキルを利用すること
+- 設定値は `src/config.ts` に集約する。`process.env` を直接読まない（Biomeの `noProcessEnv` で検査）
+- 利用者のデータは `src/db/index.ts` の `withUserTransaction` の中で読み書きする。RLS用の利用者IDはそのトランザクションの間だけ有効
+- 一括処理やバッチで外部APIを待つ処理はトランザクションの外で済ませる（例: `holding-service.ts` の `prefetchQuotes`、`portfolio-service.ts` の `updateAndNotify`）。接続を握ったまま大量・長時間の外部応答を待たない
+- 複数口座（名義）は `accounts` テーブル（`nisa_type`: `adult` / `minor`）で管理し、`transactions` / `dividend` / `portfolio_history` から複合FK `(user_id, account_id)` で所有関係を保証する。`holdings` は `(user_id, symbol)` の全口座合算を保持し、ポジション・実現損益は `src/services/position-calculator.ts`（口座×銘柄ごとの時系列移動平均）と `holding-service.ts` の `rebuildPosition()` に一本化する。NISA年間投資枠は受渡日（`settlement_date`、未設定の過去分は約定日フォールバック）基準で集計する
+- 画面はHono RPC（`hc<AppType>`）でAPIを呼ぶ。ルートの入出力の型がそのまま画面の型になるので、ルートは `zValidator` と戻り値の型を省略しない
 
 ### コマンド
 
-**注意**: 以下のコマンドは `src/api` ディレクトリで実行する必要があります。
+**注意**: 以下のコマンドは `src/api` ディレクトリで実行する必要があります（依存関係のインストールだけはルート）。
 
 ```bash
-# 開発サーバ起動
-uv run uvicorn stock.app:app --reload --port 8000
+# 開発サーバ起動（.env を読み、変更で再起動。ポートは .env の PORT）
+pnpm dev
 
-# MCPサーバ起動（Streamable HTTP: http://localhost:8001/mcp）
-uv run uvicorn stock.mcp.app:app --reload --port 8001
+# MCPサーバ起動（Streamable HTTP: http://localhost:<PORT>/mcp）
+APP_TARGET=mcp pnpm dev
 
-# 依存関係のインストール（Socket Firewall経由）
-sfw uv sync
+# 型チェック・未使用コード検査
+sfw pnpm check
 
 # テスト実行（api-test-runnerサブエージェントに任せることを推奨）
-sfw uv run pytest
+sfw pnpm test
 
-# リントチェック
-sfw uv run ruff check --fix
-
-# フォーマット
-sfw uv run ruff format
-
-# マイグレーション作成
-sfw uv run alembic revision --autogenerate -m "説明"
-
-# マイグレーション適用
-sfw uv run alembic upgrade head
-
-# マイグレーションロールバック
-sfw uv run alembic downgrade -1
+# マイグレーション適用（migrations/*.sql を未適用のものだけファイル名順に流す。所有者ロールで実行）
+pnpm migrate
 ```
+
+マイグレーションは `migrations/` に連番のSQLを手で足します。適用済みは `schema_migrations` に記録されます。旧Alembicで作った本番DBには、切替時に1回だけ `node src/db/migrate.ts --baseline` でベースラインを記録します（`infra/README.md`）。
 
 ### 認証認可
 
@@ -234,57 +227,51 @@ sfw uv run alembic downgrade -1
 
 | ファイル | 責務 |
 |---------|------|
-| `stock/cloudflare_access.py` | `Cf-Access-Jwt-Assertion` の検証（JWKS取得・署名・issuer・audience・有効期限）。DBにもFastAPIにも依存しない |
-| `stock/services/user_service.py` | Accessが確認済みのメールアドレスからアプリ内 `users` を解決する。JWTの `sub` はAccess applicationごとに変わりうるため紐付けキーにしない |
-| `stock/user_context.py` | User解決とRLS設定を同じDBセッションへ束縛する。REST/MCP共通 |
-| `stock/auth.py` | FastAPIの依存性として共通コンテキストを接続する |
-| `stock/mcp/` | MCP全体へ認証を強制し、RLS済みコンテキストからService層を呼ぶ |
+| `src/auth/cloudflare-access.ts` | `Cf-Access-Jwt-Assertion` の検証（JWKS取得・署名・issuer・audience・有効期限）。DBにもHonoにも依存しない |
+| `src/auth/user-context.ts` | Accessが確認済みのメールアドレスからアプリ内 `users` を解決する。JWTの `sub` はAccess applicationごとに変わりうるため紐付けキーにしない |
+| `src/auth/middleware.ts` | Honoのミドルウェアとして利用者をコンテキストへ載せる（`requireUser` / `requireAdmin`）。REST/MCP共通 |
+| `src/db/index.ts` | `withUserTransaction` で利用者IDをRLSへ設定したトランザクションを開く |
+| `src/mcp/` | MCP全体へ認証を強制し、RLS済みのトランザクションからService層を呼ぶ |
 
-- 認証は `FastAPI(dependencies=[Depends(get_access_identity)])` でアプリ全体に掛ける。ルート単位で書き忘れても素通りしない
+- 認証は `app.use("/api/*", requireUser)` と `mcpApp.use("/mcp", requireUser)` で入口全体に掛ける。ルート単位で書き忘れても素通りしない
 - Cloud Run の `*.run.app` は公開されたままなので、この検証がCloudflareを迂回した直アクセスの防波堤になる
 - 未認証は401、Access認証済みだがアプリ未登録は403
-- Swagger UI (`/docs`) が使えるのはローカルのみ。サイト側はWorkerが `/api/*` と `/mcp` しか通さず、`*.run.app` 側はAccessのヘッダーが付かない
 - `is_admin`、データ所有権、PostgreSQL RLS はアプリ側の責務。Accessのメールアドレスやグループを検証なしに権限へ変換しない
 - API・MCP・ジョブは、RLSを迂回できない `investlogix_app` でDBにつなぐ。マイグレーションだけは所有者の `postgres` で行う。テーブルを足すときは、同じマイグレーションでRLS・ポリシー・`investlogix_app` への権限も設定する（`docs/adr/0006-app-database-role.md`）
-- `set_rls_user_id` の設定はトランザクションの間だけ有効。commit後に利用者のデータを読み書きするなら呼び直す
+- `withUserTransaction` のRLS設定はトランザクションの間だけ有効。commit後に利用者のデータを読み書きするなら開き直す
 - 定期ジョブはGoogle Cloud Run JobsでDB直結のため、HTTP経由のAPI認証経路は持たない
-- MCPは公式Python SDKのStreamable HTTPを使い、APIとは別のCloud Runサービスで動かす。公開ツールは参照系から始める
+- MCPは公式TypeScript SDKのStreamable HTTPを使い、APIとは別のCloud Runサービスで動かす。公開ツールは参照系から始める
 
 ローカル開発とテストでの差し替えは以下。
 
 | 用途 | 手段 |
 |------|------|
 | ローカル開発 | `.env` の `DEV_AUTH_EMAIL`。そのメールアドレスのユーザーとして扱う。`ENVIRONMENT=production` では設定できず、設定されていると起動時に失敗する |
-| テスト | `get_access_identity` の `dependency_overrides`（`auth_user` / `auth_admin_user` フィクスチャ）。ユーザー解決とRLSは本番と同じ経路を通る |
+| テスト | `tests/helpers.ts` の `authenticateAs` / `tests/api/fixtures.ts` の `authUser`（`DEV_AUTH_EMAIL` を差し替える）。ユーザー解決とRLSは本番と同じ経路を通る |
 
 ### コーディングスタイル
 
-- **Python 3.13 以上**: 型ヒントを義務付け
-- **フォーマッタ/リンタ**: Ruff(行長110文字以内)
-- **命名規則**: モジュール/パッケージはsnake_case、クラスはPascalCase
+- **TypeScript**: strict mode。Node.jsの型除去で動く構文だけを使う（`enum`・名前空間・パラメータプロパティは不可）。importは拡張子 `.ts` まで書く
+- **フォーマッタ/リンタ**: Biome（行長110文字以内、設定はルートの `biome.json`）
+- **命名規則**: ファイル名はkebab-case、関数/変数はcamelCase、型/クラスはPascalCase。APIのJSONのキーは画面との互換のためsnake_case
 
 ### バッチジョブ
 
-`stock/jobs/` 配下にバッチジョブを実装しています。Google Cloud Run Jobs から `python -m stock.jobs.<job_name>` の形で起動します。
+`src/api/src/jobs/` 配下にバッチジョブを実装しています。Google Cloud Run Jobs から `node src/api/src/jobs/<job-name>.ts` の形で起動します（作業ディレクトリはイメージの `/app`）。
 
 | ジョブ | 説明 |
 |--------|------|
-| `recalc_holdings` | 保有銘柄の最新価格を取得して `price_history` に upsert し、全 holdings の損益を再計算 |
-| `update_and_notify` | ポートフォリオ全体を更新して履歴（全体合算＋口座別スナップショット）に保存し、Slack 通知を送信 |
-| `reassign_account` | 口座の作成・既存ジュニアNISAデータ移行・誤取込の口座訂正と全銘柄リビルド（デフォルト `--dry-run`、`--apply` で確定） |
+| `recalc-holdings` | 保有銘柄の最新価格を取得して `price_history` に upsert し、全 holdings の損益を再計算 |
+| `update-and-notify` | ポートフォリオ全体を更新して履歴（全体合算＋口座別スナップショット）に保存し、Slack 通知を送信 |
+| `reassign-account` | 口座の作成・既存ジュニアNISAデータ移行・誤取込の口座訂正と全銘柄リビルド（デフォルト `--dry-run`、`--apply` で確定） |
 
-ローカルで Docker Compose 起動中に手動実行する場合は、`src` ディレクトリで以下を実行します。
-
-```bash
-docker compose exec api uv run python -m stock.jobs.recalc_holdings
-docker compose exec api uv run python -m stock.jobs.update_and_notify
-```
+手元で試すときは、検証環境（`pnpm local:dev`）を起動したまま、ルートで `pnpm local:job recalc_holdings` を実行します。
 
 株価は `price_history` テーブル（直近21日分を保持）から読み込みます。外部 API への問い合わせは原則として日次バッチに集約しているため、API ハンドラ側からは外部呼び出しを行わずに DB を引く設計です。
 
 ### 日時の取り扱い
 
-- 現在時刻は `stock/utils/datetime.py` の `now_jst()` を使う。`datetime.utcnow()` や `datetime.now()` は使わない
+- 現在時刻は `src/utils/datetime.ts` の `nowJst()` / `todayJst()` を使う。`new Date()` から直接日付文字列を作らない
 - DB に保存する時刻はタイムゾーン付き（JST）
 
 ## 指示ファイルの同期

@@ -1,17 +1,13 @@
-import { readFileSync } from "node:fs"
 import { AxeBuilder } from "@axe-core/playwright"
 import { expect, type Page, test } from "@playwright/test"
+import { blockedRequests } from "../../api/src/local/environment.ts"
 
 const OUTBOX = "../api/.local/outbox.jsonl"
 
-/** 代替応答の無い外部通信は、アプリが例外を捕捉していても失敗にする */
-function blockedRequests() {
-  return readFileSync(OUTBOX, "utf-8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-    .filter((entry) => entry.blocked)
-}
+// 代替応答の無い外部通信は、アプリが例外を捕捉していても失敗にする（記録の読み方は検証環境と共通）
+test.afterEach(() => {
+  expect(blockedRequests(OUTBOX)).toEqual([])
+})
 
 /** 読み上げに必要な名前などの不備と、横へのはみ出しを調べる */
 async function checkPage(page: Page, state: string) {
@@ -62,7 +58,6 @@ test("CSVを選んだ口座に取り込み、読み直しても口座ごとに�
   // 同じCSVをもう一度選んでも、新しい取引は無い
   await importCsv()
   await expect(page.getByText("新規登録数").locator("..")).toContainText("0件")
-  expect(blockedRequests()).toEqual([])
 })
 
 for (const [device, width] of [
@@ -99,12 +94,11 @@ for (const [device, width] of [
     await expect(page.getByRole("heading", { name: "ダッシュボード" })).toBeVisible()
 
     expect(problems).toEqual([])
-    expect(blockedRequests()).toEqual([])
   })
 }
 
 test("WorkerがリダイレクトをまたいでPOSTを転送し、/mcpはMCPサーバーへ届ける", async ({ request }) => {
-  // 末尾のスラッシュが無いとFastAPIが307を返す。本文を送り直せないと500になる（#434）
+  // バックエンドがリダイレクトを返しても本文を送り直せるよう、WorkerはPOSTの本文を読み切って転送する（#434）
   const split = await request.post("/api/v1/stock-splits", {
     data: { symbol: "7203", split_date: "2020-01-01T00:00:00+09:00", split_ratio: 2 },
   })

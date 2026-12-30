@@ -26,7 +26,7 @@
 
 ### REST APIとMCPを同じ仕組みで通す
 
-MCPクライアントの認証にはCloudflare AccessのManaged OAuthを使い、MCPサーバー自身はOAuthエンドポイントもクライアントシークレットも持たない。OAuthを経たリクエストにも、ブラウザと同じ`Cf-Access-Jwt-Assertion`がオリジンへ届く。結果としてRESTとMCPは同一の検証コードを共有し、入口の違いはFastAPIの依存性かASGIミドルウェアかだけになる。MCP側はASGI境界で認証を強制するため、`initialize`や`tools/list`も未認証では通らない。
+MCPクライアントの認証にはCloudflare AccessのManaged OAuthを使い、MCPサーバー自身はOAuthエンドポイントもクライアントシークレットも持たない。OAuthを経たリクエストにも、ブラウザと同じ`Cf-Access-Jwt-Assertion`がオリジンへ届く。結果としてRESTとMCPは同一の検証コード（Honoのミドルウェア）を共有する。MCP側は`/mcp`の入口全体で認証を強制するため、`initialize`や`tools/list`も未認証では通らない。
 
 ### 認可はアプリとDBの両方で担保する
 
@@ -56,9 +56,9 @@ Accessが確認するのはメールアドレスまでで、アプリ内ユー�
 | --- | --- | --- |
 | フロントエンド | React / Vite / TypeScript | ダッシュボードと各管理画面のSPA |
 | UI | Tailwind CSS / Radix UI / Recharts | 画面のスタイルとグラフ描画 |
-| バックエンド | Python 3.13 / FastAPI / SQLAlchemy | REST APIとドメインロジック |
-| MCP | MCP Python SDK (Streamable HTTP) | 参照専用ツールの公開 |
-| データベース | PostgreSQL (Supabase) / Alembic | 永続化とマイグレーション |
+| バックエンド | Node.js / Hono / TypeScript / Drizzle ORM | REST APIとドメインロジック。画面とはHono RPCで型を共有する |
+| MCP | MCP TypeScript SDK (Streamable HTTP) | 参照専用ツールの公開 |
+| データベース | PostgreSQL (Supabase) | 永続化。マイグレーションは連番のSQLを軽量な仕組みで流す |
 | フロントのホスティング | Cloudflare Workers (Static Assets) | 静的配信とAPI/MCPへのプロキシ |
 | バックエンドの実行環境 | Google Cloud Run / Cloud Run Jobs / Cloud Scheduler | APIとMCPの常時稼働、定時ジョブの実行 |
 | 認証 | Cloudflare Access (Zero Trust) | 本人確認、ログインセッション、MCPのOAuth |
@@ -70,13 +70,13 @@ Accessが確認するのはメールアドレスまでで、アプリ内ユー�
 
 ### 定時ジョブ
 
-Cloud SchedulerがCloud Run Jobsを起動する。`recalc_holdings`は毎朝、株価を取得して`price_history`へ保存し、全保有銘柄の損益を再計算する。`update_and_notify`は毎週土曜に、ポートフォリオ履歴を保存してSlackへ通知する。
+Cloud SchedulerがCloud Run Jobsを起動する。`recalc-holdings`は毎朝、株価を取得して`price_history`へ保存し、全保有銘柄の損益を再計算する。`update-and-notify`は毎週土曜に、ポートフォリオ履歴を保存してSlackへ通知する。
 
 ### 開発とテスト
 
-リント・フォーマットはRuff（API）とBiome（Web）、テストはpytest、Vitest、Playwright。GitHub Actionsでリント、テスト、CodeQL解析を実行し、mainへのマージでCloudflare WorkersとCloud Runへ自動デプロイする。
+APIと画面をpnpmワークスペースにまとめ、リント・フォーマットはBiome、テストはVitest（APIはTestcontainersで本物のPostgreSQLを使う）とPlaywright。GitHub Actionsでリント、テスト、本番イメージの起動確認、CodeQL解析を実行し、mainへのマージでCloudflare WorkersとCloud Runへ自動デプロイする。
 
-外部APIの鍵が無くても、`src/api`で`uv run python -m local dev`を実行すれば、検証用のデータと代替応答で画面・API・MCPをまとめて起動できる（Dockerが必要）。設計は[ADR 0005](docs/adr/0005-offline-verification.md)に記録している。
+外部APIの鍵が無くても、ルートで`pnpm local:dev`を実行すれば、検証用のデータと代替応答で画面・API・MCPをまとめて起動できる（Dockerが必要）。設計は[ADR 0005](docs/adr/0005-offline-verification.md)に記録している。
 
 ### 依存関係の防御
 
@@ -84,7 +84,7 @@ Cloud SchedulerがCloud Run Jobsを起動する。`recalc_holdings`は毎朝、�
 
 ### API仕様
 
-エンドポイントの一覧は手書きで管理せず、FastAPIが生成するOpenAPI（ローカル起動時の`/docs`、`/openapi.json`）を正とする。
+エンドポイントの一覧は手書きで管理せず、`src/api/src/routes/`のルート定義を正とする。画面はHono RPCでその型をそのまま使うため、APIと画面の食い違いは型検査で止まる。
 
 ### ライセンス
 

@@ -7,8 +7,8 @@ describe("transformHoldingsToChartData", () => {
   const createHolding = (
     symbol: string,
     marketValue: number,
-    stockName: string | null = null,
-    securityType: string | null = "STOCK"
+    stockName = "",
+    securityType: Holding["security_type"] = "STOCK"
   ): Holding =>
     createHoldingBase({
       symbol,
@@ -81,8 +81,8 @@ describe("transformHoldingsToChartData", () => {
     expect(result[1].symbol).toBe("TSLA")
   })
 
-  it("stock_nameがnullの場合はsymbolを使用する", () => {
-    const holdings: Holding[] = [createHolding("AAPL", 1000000, null)]
+  it("stock_nameが空の場合はsymbolを使用する", () => {
+    const holdings: Holding[] = [createHolding("AAPL", 1000000)]
 
     const result = transformHoldingsToChartData(holdings)
 
@@ -219,10 +219,10 @@ describe("transformHoldingsToChartData", () => {
       expect(result).toEqual([])
     })
 
-    it("security_typeがnullの銘柄はフィルタで除外される", () => {
+    it("security_typeが異なる銘柄はフィルタで除外される", () => {
       const holdings: Holding[] = [
         createHolding("AAPL", 1000000, "Apple", "STOCK"),
-        createHolding("UNKNOWN", 900000, "Unknown", null),
+        createHolding("VTI", 900000, "Vanguard Total Stock", "ETF"),
         createHolding("GOOGL", 800000, "Google", "STOCK"),
       ]
 

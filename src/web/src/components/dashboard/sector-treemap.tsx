@@ -64,15 +64,10 @@ const COLOR_METRIC_OPTIONS: { value: ColorMetric; label: string }[] = [
   { value: "unrealized_pl_percentage", label: COLOR_METRIC_LABELS.unrealized_pl_percentage },
 ]
 
-function normalizeCountry(c: Holding["country"]): Country {
-  if (c === "JP" || c === "US") return c
-  return "OTHER"
-}
-
 /**
  * 保有銘柄を国 → セクター → 銘柄の3階層ツリーマップ用データに変換する。
  * 評価額（market_value）が 0 以下の銘柄、フィルタ条件に合わない銘柄は除外。
- * country が null や未知の値、sector_name が null のものは "OTHER"/"その他" に集約する。
+ * sector_name が null のものは "その他" に集約する。
  */
 export function transformHoldingsToTreemap(
   holdings: Holding[] | undefined,
@@ -88,7 +83,7 @@ export function transformHoldingsToTreemap(
   for (const h of holdings) {
     if ((h.market_value ?? 0) <= 0) continue
     if (h.security_type !== "STOCK") continue
-    const country = normalizeCountry(h.country)
+    const country = h.country
     if (filters.country !== "ALL" && country !== filters.country) continue
 
     const sectorKey = h.sector_name ?? "その他"

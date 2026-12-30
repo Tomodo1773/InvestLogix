@@ -6,7 +6,7 @@
  * 口座別の一覧は保存せず、その口座の取引リプレイと holdings の現在値から都度組み立てる。
  */
 import { and, asc, eq, gt, inArray, type SQL, sql } from "drizzle-orm"
-import type { Executor, Tx } from "../db/index.ts"
+import { type Executor, type Tx, withUserTransaction } from "../db/index.ts"
 import {
   accounts,
   dividends,
@@ -95,15 +95,59 @@ async function latestPrice(tx: Executor, stock: Stock, fallbackToExternal: boole
   return latestClose(await fetchStockPrices(tx, stock, { daysBack: 7, fallbackToExternal }))
 }
 
+/** 現在値の計算に使う外部の値（ドル円・投資信託の基準価額）の取り方 */
+export type ExternalQuotes = {
+  usdjpy: () => Promise<number | null>
+  fundPrice: (symbol: string) => Promise<number>
+}
+
+/** その場で外部APIから取る（1銘柄の登録・更新時） */
+const liveQuotes: ExternalQuotes = { usdjpy: fetchUsdjpyRate, fundPrice: getFundPrice }
+
+const isUsStock = (stock: Pick<Stock, "security_type" | "currency">) =>
+  (stock.security_type === "STOCK" || stock.security_type === "ETF") && stock.currency === "USD"
+
+/**
+ * 保有中の銘柄に要るドル円と基準価額を、トランザクションの外で先に取っておく（全銘柄の一括再計算用）
+ * DB接続を持ったまま外部APIの応答を待たない。取れなかった値は、その銘柄の価格取得失敗として扱われる
+ */
+export async function prefetchQuotes(userId: number): Promise<ExternalQuotes> {
+  const held = await withUserTransaction(userId, (tx) =>
+    tx
+      .selectDistinct({
+        symbol: stocks.symbol,
+        security_type: stocks.security_type,
+        currency: stocks.currency,
+      })
+      .from(holdings)
+      .innerJoin(stocks, eq(holdings.symbol, stocks.symbol))
+      .where(and(eq(holdings.user_id, userId), gt(holdings.quantity, 0)))
+  )
+  let usdjpy: number | null = null
+  if (held.some(isUsStock)) {
+    try {
+      usdjpy = await fetchUsdjpyRate()
+    } catch (error) {
+      logger.warning("為替レート取得でエラーが発生しました", { user_id: userId, error: errorMessage(error) })
+    }
+  }
+  const funds = new Map<string, number>()
+  for (const { symbol } of held.filter((stock) => stock.security_type === "FUND")) {
+    funds.set(symbol, await getFundPrice(symbol))
+  }
+  return { usdjpy: async () => usdjpy, fundPrice: async (symbol) => funds.get(symbol) ?? 0 }
+}
+
 /** 米国株・ETFの円建てとドル建ての現在値。為替か株価が取れなければ [0, null] */
 async function getUsStockPrice(
   tx: Executor,
   stock: Stock,
-  fallbackToExternal: boolean
+  fallbackToExternal: boolean,
+  quotes: ExternalQuotes
 ): Promise<[number, number | null]> {
   let rate: number | null
   try {
-    rate = await fetchUsdjpyRate()
+    rate = await quotes.usdjpy()
   } catch (error) {
     logger.warning("為替レート取得でエラーが発生しました", {
       symbol: stock.symbol,
@@ -120,15 +164,14 @@ async function getUsStockPrice(
 async function getCurrentPrice(
   tx: Executor,
   stock: Stock,
-  fallbackToExternal: boolean
+  fallbackToExternal: boolean,
+  quotes: ExternalQuotes
 ): Promise<[number, number | null]> {
   const { security_type, currency } = stock
-  if (security_type === "FUND") return [await getFundPrice(stock.symbol), null]
+  if (security_type === "FUND") return [await quotes.fundPrice(stock.symbol), null]
   if (security_type === "STOCK" && currency === "JPY")
     return [(await latestPrice(tx, stock, fallbackToExternal)) ?? 0, null]
-  if ((security_type === "STOCK" || security_type === "ETF") && currency === "USD") {
-    return getUsStockPrice(tx, stock, fallbackToExternal)
-  }
+  if (isUsStock(stock)) return getUsStockPrice(tx, stock, fallbackToExternal, quotes)
   return [0, null]
 }
 
@@ -196,7 +239,8 @@ async function saveHolding(
   stock: Stock,
   previous: PriceState | undefined,
   replay: PositionReplayResult,
-  fallbackToExternal: boolean
+  fallbackToExternal: boolean,
+  quotes: ExternalQuotes
 ): Promise<{ priceFetchFailed: boolean }> {
   const position = replay.total
   const total_dividend = await totalDividendAfterTax(tx, userId, stock.symbol)
@@ -206,7 +250,7 @@ async function saveHolding(
   }
   let priceFetchFailed = false
   if (position.quantity > 0) {
-    const [jpy, usd] = await getCurrentPrice(tx, stock, fallbackToExternal)
+    const [jpy, usd] = await getCurrentPrice(tx, stock, fallbackToExternal, quotes)
     if (jpy > 0) price = { current_price: jpy, current_price_usd: usd }
     else priceFetchFailed = true
   }
@@ -242,7 +286,10 @@ export async function rebuildPosition(
   tx: Tx,
   userId: number,
   symbol: string,
-  { fallbackToExternal = false } = {}
+  {
+    fallbackToExternal = false,
+    quotes = liveQuotes,
+  }: { fallbackToExternal?: boolean; quotes?: ExternalQuotes } = {}
 ): Promise<{ priceFetchFailed: boolean } | null> {
   await acquireSymbolLock(tx, userId, symbol)
 
@@ -264,15 +311,16 @@ export async function rebuildPosition(
   if (!stock) return null
 
   await writeTransactionResults(tx, userId, txs, replay)
-  return saveHolding(tx, userId, stock, previous, replay, fallbackToExternal)
+  return saveHolding(tx, userId, stock, previous, replay, fallbackToExternal, quotes)
 }
 
 /**
  * 全保有銘柄の損益をDBの株価で作り直す（日次バッチ・再計算API）
+ * - 為替・基準価額は prefetchQuotes でトランザクションの外から先に取ったものを使い、ここでは外部APIを呼ばない
  * - 銘柄順に1つずつロックを取って読み直す。順序を固定し、取引登録とのデッドロックや古い値での上書きを防ぐ
  * - 数量が合わない銘柄と、保有中なのに現在値が取れなかった銘柄を failedSymbols で返す
  */
-export async function updateAllHoldingsPl(tx: Tx, userId: number) {
+export async function updateAllHoldingsPl(tx: Tx, userId: number, quotes: ExternalQuotes) {
   const symbols = await tx
     .select({ symbol: holdings.symbol })
     .from(holdings)
@@ -283,7 +331,7 @@ export async function updateAllHoldingsPl(tx: Tx, userId: number) {
 
   for (const { symbol } of symbols) {
     try {
-      const result = await rebuildPosition(tx, userId, symbol)
+      const result = await rebuildPosition(tx, userId, symbol, { quotes })
       if (!result) continue
       updatedSymbols.push(symbol)
       if (result.priceFetchFailed) failed.add(symbol)

@@ -9,6 +9,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { connect } from "node:net"
 import { join } from "node:path"
+import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql"
 import postgres from "postgres"
 import {
   API_ROOT,
@@ -18,10 +19,12 @@ import {
   type DatabaseTarget,
   jobScript,
   LOCAL_EMAIL,
+  localSettings,
   nodeCommand,
   OWNER_ROLE,
   runNode,
 } from "./environment.ts"
+import { LOOPBACK_HOSTS } from "./fakes.ts"
 
 // Windows では localhost が IPv6 に解決され、コンテナへの接続待ちで止まるため先に固定する
 process.env.TC_HOST ??= "127.0.0.1"
@@ -37,10 +40,13 @@ const [WEB_PORT, API_PORT, MCP_PORT] = [5180, 8010, 8011]
 const url = (port: number) => `http://127.0.0.1:${port}`
 const STARTUP_TIMEOUT_MS = 60_000
 const JOBS = ["recalc_holdings", "update_and_notify"]
+const JOB_TIMEOUT_MS = 600_000
+type Settings = Record<string, string>
 
+/** 検証環境を止める理由。process.exit で片付けを飛ばさないよう例外にして、共通の終了処理へ集める */
+class LocalError extends Error {}
 const fail = (message: string): never => {
-  console.error(message)
-  process.exit(1)
+  throw new LocalError(message)
 }
 
 const isListening = (port: number) =>
@@ -60,34 +66,52 @@ async function ensurePortsAreFree() {
   }
 }
 
-function runNodeOrExit(env: Record<string, string>, script: string, ...args: string[]) {
-  const result = runNode(env, script, ...args)
-  if (result.status !== 0) fail(`${script} ${args.join(" ")} に失敗しました\n${result.stderr}`)
+function runNodeOrFail(settings: Settings, ...args: string[]) {
+  const result = runNode(settings, args)
+  if (result.status !== 0) fail(`${args.join(" ")} に失敗しました\n${result.stderr}`)
 }
 
 /** Supabaseと同じ役割のロールとDBを作り、マイグレーション・利用者・口座を用意する */
-async function createDatabase(admin: postgres.Sql, host: string, port: number) {
+async function createDatabase(container: StartedPostgreSqlContainer) {
+  const [host, port] = [container.getHost(), container.getPort()]
+  // 管理者の接続より前に確かめる。子プロセスでは preload.ts が同じ確認をする
+  if (!LOOPBACK_HOSTS.has(host)) fail(`検証用のDBがローカルではないため中止しました: ${host}`)
+  const admin = postgres(container.getConnectionUri(), { max: 1, onnotice: () => {} })
+  try {
+    return await prepareDatabase(admin, host, port)
+  } finally {
+    await admin.end()
+  }
+}
+
+async function prepareDatabase(admin: postgres.Sql, host: string, port: number) {
   await admin.unsafe(
     `CREATE ROLE ${OWNER_ROLE} LOGIN PASSWORD '${OWNER_ROLE}' NOSUPERUSER CREATEDB CREATEROLE BYPASSRLS`
   )
   await admin.unsafe(`CREATE DATABASE ${DB_NAME} OWNER ${OWNER_ROLE}`)
   const as = (role: string): DatabaseTarget => ({ host, port, user: role, password: role, database: DB_NAME })
 
-  runNodeOrExit(childEnvironment(as(OWNER_ROLE), OUTBOX), "src/db/migrate.ts")
+  runNodeOrFail(localSettings(as(OWNER_ROLE), OUTBOX), "src/db/migrate.ts")
   // マイグレーションが作ったアプリ用ロールに、ログインを許可する。本番では手で行う作業
   await admin.unsafe(`ALTER ROLE ${APP_ROLE} LOGIN PASSWORD '${APP_ROLE}'`)
-  const env = childEnvironment(as(APP_ROLE), OUTBOX)
-  runNodeOrExit(env, "src/local/child.ts", "create-user", "local", LOCAL_EMAIL)
-  runNodeOrExit(env, jobScript("reassign_account"), "--user-id=1", "--create-account=長男:minor", "--apply")
-  return env
+  const settings = localSettings(as(APP_ROLE), OUTBOX)
+  runNodeOrFail(settings, "src/local/child.ts", "create-user", "local", LOCAL_EMAIL)
+  runNodeOrFail(
+    settings,
+    jobScript("reassign_account"),
+    "--user-id=1",
+    "--create-account=長男:minor",
+    "--apply"
+  )
+  return settings
 }
 
-function startNode(env: Record<string, string>, script: string, ...args: string[]) {
+function startNode(settings: Settings, script: string, ...args: string[]) {
   const [command, commandArgs] = nodeCommand(script, ...args)
-  return spawn(command, commandArgs, { env, cwd: API_ROOT, stdio: "inherit" })
+  return spawn(command, commandArgs, { env: childEnvironment(settings), cwd: API_ROOT, stdio: "inherit" })
 }
 
-function startWeb(env: Record<string, string>, built: boolean) {
+function startWeb(settings: Settings, built: boolean) {
   // pnpm（とSocket Firewall）を挟むと終了の合図がサーバーへ届かないことがあるため、直接起動する
   const args = built
     ? ["node_modules/wrangler/bin/wrangler.js", "dev", "--ip=127.0.0.1", `--port=${WEB_PORT}`]
@@ -95,7 +119,7 @@ function startWeb(env: Record<string, string>, built: boolean) {
   // .dev.vars があっても、--var で渡した宛先が優先される
   if (built) args.push("--var", `API_ORIGIN:${url(API_PORT)}`, "--var", `MCP_ORIGIN:${url(MCP_PORT)}`)
   return spawn(process.execPath, args, {
-    env: { ...env, API_PROXY_TARGET: url(API_PORT) },
+    env: { ...childEnvironment(settings), API_PROXY_TARGET: url(API_PORT) },
     cwd: WEB_ROOT,
     stdio: "inherit",
   })
@@ -192,8 +216,8 @@ async function dev(built: boolean) {
     if (result.status !== 0) fail("画面のビルドに失敗しました")
   }
 
-  const container = await new PostgreSqlContainer("postgres:16-alpine").start()
   const servers: ChildProcess[] = []
+  let container: StartedPostgreSqlContainer | undefined
   let stopping = false
   const shutdown = async (code: number) => {
     // 終了の合図は重ねて届くことがある。片付けの途中で中断しないよう、2回目以降は無視する
@@ -201,49 +225,55 @@ async function dev(built: boolean) {
     stopping = true
     rmSync(STATE, { force: true })
     servers.forEach(stop)
-    await container.stop()
+    await container?.stop()
     process.exit(code)
   }
   process.on("SIGINT", () => void shutdown(0))
   process.on("SIGTERM", () => void shutdown(0))
 
   try {
-    const admin = postgres(container.getConnectionUri(), { max: 1, onnotice: () => {} })
-    const env = await createDatabase(admin, container.getHost(), container.getPort()).finally(() =>
-      admin.end()
-    )
+    container = await new PostgreSqlContainer("postgres:16-alpine").start()
+    const settings = await createDatabase(container)
     servers.push(
-      startNode(env, "src/local/child.ts", "serve", "api", String(API_PORT)),
-      startNode(env, "src/local/child.ts", "serve", "mcp", String(MCP_PORT))
+      startNode(settings, "src/local/child.ts", "serve", "api", String(API_PORT)),
+      startNode(settings, "src/local/child.ts", "serve", "mcp", String(MCP_PORT))
     )
     await waitUntilReady(servers, [API_PORT, MCP_PORT])
     await seed()
     // 画面は最後に開く。画面が応答した時点で、データもそろっている
-    servers.push(startWeb(env, built))
+    servers.push(startWeb(settings, built))
     await waitUntilReady(servers, [WEB_PORT])
-    writeFileSync(STATE, JSON.stringify(env), "utf8")
+    // 起動中の環境の情報として、検証環境固有の設定だけを残す
+    writeFileSync(STATE, JSON.stringify(settings), "utf8")
     console.log(`起動しました: ${url(WEB_PORT)} (API: ${url(API_PORT)}/api/v1, MCP: ${url(MCP_PORT)}/mcp)`)
     console.log(`外部へ送るはずだった内容: ${OUTBOX}`)
     for (const server of servers) {
       server.once("exit", () => {
+        // 片付けで止めたサーバーの終了は知らせない
+        if (stopping) return
         console.error("サーバーが終了したため、検証環境を止めました")
         void shutdown(1)
       })
     }
   } catch (error) {
-    console.error(error)
+    report(error)
     await shutdown(1)
   }
 }
 
 async function job(name: string) {
   if (!JOBS.includes(name)) fail(`ジョブ名は ${JOBS.join(" / ")} のいずれかです`)
-  const env = await readFile(STATE, "utf8").catch(() =>
+  const state = await readFile(STATE, "utf8").catch(() =>
     fail("検証環境が起動していません。先に `pnpm local:dev` を実行してください")
   )
   const [command, args] = nodeCommand(jobScript(name))
-  const result = spawnSync(command, args, { env: JSON.parse(env), cwd: API_ROOT, stdio: "inherit" })
-  process.exit(result.status ?? 1)
+  const result = spawnSync(command, args, {
+    env: childEnvironment(JSON.parse(state) as Settings),
+    cwd: API_ROOT,
+    stdio: "inherit",
+    timeout: JOB_TIMEOUT_MS,
+  })
+  if (result.status !== 0) fail(`${name} が失敗しました（終了コード: ${result.status ?? result.signal}）`)
 }
 
 /** PR前の一括検証。依存を取得しうるため、パッケージマネージャーは Socket Firewall 越しに動かす */
@@ -257,21 +287,31 @@ function verify() {
   for (const [command, cwd] of steps) {
     console.log(`\n▶ ${command.join(" ")}`)
     const result = spawnSync("sfw", command, { cwd, stdio: "inherit", shell: process.platform === "win32" })
-    if (result.status !== 0) process.exit(1)
+    if (result.status !== 0) fail(`${command.join(" ")} が失敗しました`)
   }
 }
 
+function report(error: unknown) {
+  console.error(error instanceof LocalError ? error.message : error)
+}
+
 const [command, ...args] = process.argv.slice(2)
-switch (command) {
-  case "dev":
-    await dev(args.includes("--built"))
-    break
-  case "job":
-    await job(args[0])
-    break
-  case "verify":
-    verify()
-    break
-  default:
-    fail("使い方: node src/local/cli.ts <dev [--built] | job <name> | verify>")
+try {
+  switch (command) {
+    case "dev":
+      await dev(args.includes("--built"))
+      break
+    case "job":
+      await job(args[0])
+      break
+    case "verify":
+      verify()
+      break
+    default:
+      fail("使い方: node src/local/cli.ts <dev [--built] | job <name> | verify>")
+  }
+} catch (error) {
+  // dev は自分で片付けてから終える。ここに来るのは片付けるものが無い失敗だけ
+  report(error)
+  process.exitCode = 1
 }

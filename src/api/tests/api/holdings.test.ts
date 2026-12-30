@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm"
 import { afterAll, beforeEach, describe, expect, it } from "vitest"
 import { withUserTransaction } from "../../src/db/index.ts"
 import { dividends, holdings, priceHistory } from "../../src/db/schema.ts"
-import { updateAllHoldingsPl } from "../../src/services/holding-service.ts"
+import { prefetchQuotes, updateAllHoldingsPl } from "../../src/services/holding-service.ts"
 import { ownerDatabase, resetDatabase } from "../helpers.ts"
 import {
   authUser,
@@ -184,13 +184,27 @@ describe("POST /api/v1/holdings/recalculate-all", () => {
 })
 
 describe("updateAllHoldingsPl", () => {
+  it("トランザクションの外で先に取った為替で、米国株の円建て現在値を出すこと", async () => {
+    const { user, accountId } = await authUser()
+    await setupUsStock(accountId)
+    const quotes = { usdjpy: async () => 100, fundPrice: async () => 0 }
+
+    await withUserTransaction(user.user_id, (tx) => updateAllHoldingsPl(tx, user.user_id, quotes))
+
+    const [holding] = await owner.db.select().from(holdings).where(eq(holdings.symbol, "AAPL"))
+    expect(holding.current_price).toBeCloseTo((holding.current_price_usd ?? 0) * 100)
+  })
+
   it("株価が取れなかった銘柄を失敗として返すこと", async () => {
     const { user, accountId } = await authUser()
     await setupJapaneseStock(accountId)
     await setupUsStock(accountId)
     await owner.db.delete(priceHistory).where(eq(priceHistory.symbol, "AAPL"))
 
-    const result = await withUserTransaction(user.user_id, (tx) => updateAllHoldingsPl(tx, user.user_id))
+    const quotes = await prefetchQuotes(user.user_id)
+    const result = await withUserTransaction(user.user_id, (tx) =>
+      updateAllHoldingsPl(tx, user.user_id, quotes)
+    )
 
     expect(result).toEqual({ updatedSymbols: ["8058", "AAPL"], failedSymbols: ["AAPL"] })
   })
@@ -204,7 +218,10 @@ describe("updateAllHoldingsPl", () => {
     })
     await owner.db.delete(priceHistory).where(eq(priceHistory.symbol, "AAPL"))
 
-    const result = await withUserTransaction(user.user_id, (tx) => updateAllHoldingsPl(tx, user.user_id))
+    const quotes = await prefetchQuotes(user.user_id)
+    const result = await withUserTransaction(user.user_id, (tx) =>
+      updateAllHoldingsPl(tx, user.user_id, quotes)
+    )
 
     expect(result.failedSymbols).not.toContain("AAPL")
   })

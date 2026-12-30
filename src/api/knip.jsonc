@@ -4,7 +4,9 @@
   // 検証環境（src/local）は node で直接起動するCLIと、子プロセスに先読みさせるスクリプト
   "entry": [
     "src/jobs/{recalc-holdings,update-and-notify,reassign-account}.ts",
-    "src/local/{cli,child,preload}.ts"
+    "src/local/{cli,child,preload}.ts",
+    // preload.test.ts が子プロセスで動かすスクリプト
+    "tests/local/send-requests.ts"
   ],
   // PR前の一括検証は Socket Firewall 越しにパッケージマネージャーを動かす
   "ignoreBinaries": ["sfw"]

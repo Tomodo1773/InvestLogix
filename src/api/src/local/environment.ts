@@ -23,13 +23,15 @@ const PRELOAD = pathToFileURL(fileURLToPath(new URL("./preload.ts", import.meta.
 export type DatabaseTarget = { host: string; port: number; user: string; password: string; database: string }
 type Env = Record<string, string>
 
-/** 子プロセスに渡す環境変数。本番につながりうる設定はすべてここで上書きする */
-export function childEnvironment(target: DatabaseTarget, outbox: string): Env {
-  const inherited = Object.entries(process.env).filter(
-    (entry): entry is [string, string] => entry[1] !== undefined && !entry[0].toLowerCase().endsWith("_proxy")
-  )
+/** 子プロセスの処理が終わらないときに打ち切るまでの時間 */
+const CHILD_TIMEOUT_MS = 120_000
+
+/**
+ * 検証環境固有の設定。アプリが読む設定はすべてここで上書きし、本番につながる値を残さない
+ * 起動中の環境の情報として保存するのもこの値だけ（親プロセスの環境変数に含まれる秘密を書き出さない）
+ */
+export function localSettings(target: DatabaseTarget, outbox: string): Env {
   return {
-    ...Object.fromEntries(inherited),
     ENVIRONMENT: "development",
     APP_TARGET: "api",
     DB_HOST: target.host,
@@ -45,6 +47,14 @@ export function childEnvironment(target: DatabaseTarget, outbox: string): Env {
   }
 }
 
+/** 子プロセスに渡す環境変数。PATH などは引き継ぎ、プロキシ設定は外し、検証環境の設定で上書きする */
+export function childEnvironment(settings: Env): Env {
+  const inherited = Object.entries(process.env).filter(
+    (entry): entry is [string, string] => entry[1] !== undefined && !entry[0].toLowerCase().endsWith("_proxy")
+  )
+  return { ...Object.fromEntries(inherited), ...settings }
+}
+
 /** 代替応答を入れてから、API配下のスクリプトを本番と同じ入口で起動するコマンド */
 export function nodeCommand(script: string, ...args: string[]): [string, string[]] {
   return [process.execPath, ["--import", PRELOAD, script, ...args]]
@@ -53,10 +63,22 @@ export function nodeCommand(script: string, ...args: string[]): [string, string[
 /** 定時ジョブのスクリプト（Cloud Run Jobs と同じ入口） */
 export const jobScript = (name: string) => `src/jobs/${name.replaceAll("_", "-")}.ts`
 
-/** 子プロセスを最後まで動かす。cwd は API 直下に固定する */
-export function runNode(env: Env, script: string, ...args: string[]): SpawnSyncReturns<string> {
+/**
+ * 子プロセスを最後まで動かす。cwd は API 直下に固定する
+ * 終わらなければ timeoutMs で打ち切る（戻り値の signal が入る）
+ */
+export function runNode(
+  settings: Env,
+  [script, ...args]: string[],
+  timeoutMs = CHILD_TIMEOUT_MS
+): SpawnSyncReturns<string> {
   const [command, commandArgs] = nodeCommand(script, ...args)
-  return spawnSync(command, commandArgs, { env, cwd: API_ROOT, encoding: "utf8" })
+  return spawnSync(command, commandArgs, {
+    env: childEnvironment(settings),
+    cwd: API_ROOT,
+    encoding: "utf8",
+    timeout: timeoutMs,
+  })
 }
 
 type OutboxEntry = { method: string; to: string; blocked: boolean; body?: Record<string, unknown> }

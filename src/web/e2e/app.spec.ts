@@ -1,16 +1,12 @@
-import { readFileSync } from "node:fs"
 import { expect, test } from "@playwright/test"
+import { blockedRequests } from "../../api/src/local/environment.ts"
 
 const OUTBOX = "../api/.local/outbox.jsonl"
 
-/** 代替応答の無い外部通信は、アプリが例外を捕捉していても失敗にする */
-function blockedRequests() {
-  return readFileSync(OUTBOX, "utf-8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-    .filter((entry) => entry.blocked)
-}
+// 代替応答の無い外部通信は、アプリが例外を捕捉していても失敗にする（記録の読み方は検証環境と共通）
+test.afterEach(() => {
+  expect(blockedRequests(OUTBOX)).toEqual([])
+})
 
 test("CSVを選んだ口座に取り込み、読み直しても口座ごとに表示される", async ({ page }) => {
   const csv = [
@@ -48,7 +44,6 @@ test("CSVを選んだ口座に取り込み、読み直しても口座ごとに�
   // 同じCSVをもう一度選んでも、新しい取引は無い
   await importCsv()
   await expect(page.getByText("新規登録数").locator("..")).toContainText("0件")
-  expect(blockedRequests()).toEqual([])
 })
 
 test("すべてのページがエラーなく開き、未知のURLはトップへ戻る", async ({ page }) => {
@@ -79,7 +74,6 @@ test("すべてのページがエラーなく開き、未知のURLはトップ�
   await expect(page.getByRole("heading", { name: "ダッシュボード" })).toBeVisible()
 
   expect(problems).toEqual([])
-  expect(blockedRequests()).toEqual([])
 })
 
 test("WorkerがリダイレクトをまたいでPOSTを転送し、/mcpはMCPサーバーへ届ける", async ({ request }) => {

@@ -5,6 +5,8 @@
 import { addDays, todayJst } from "../utils/datetime.ts"
 import { roundHalfEven } from "../utils/number.ts"
 
+/** 上場廃止を想定した銘柄コード。日足が返らない（ジョブの一部失敗を確かめる） */
+export const DELISTED_CODE = "9999"
 export const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
 const USDJPY = "150.0"
 const CHANGE_REASONS =
@@ -49,6 +51,7 @@ const jquants: Handler = (path, query) => {
     }
   }
   if (path === "/v2/equities/bars/daily") {
+    if (code === DELISTED_CODE) return { data: [] }
     return {
       data: dailyCloses(code).map(([date, close]) => ({
         Date: date,
@@ -70,8 +73,8 @@ const jquants: Handler = (path, query) => {
 }
 
 const tiingo: Handler = (path) => {
-  // /tiingo/daily/<ticker>/prices
-  const ticker = path.split("/")[3] ?? ""
+  const ticker = /^\/tiingo\/daily\/([^/]+)\/prices$/.exec(path)?.[1]
+  if (!ticker) return null
   return dailyCloses(ticker).map(([day, close]) => {
     const usd = roundHalfEven(close / 10, 2)
     return {
@@ -85,7 +88,8 @@ const tiingo: Handler = (path) => {
   })
 }
 
-const alphavantage: Handler = (_, query) => {
+const alphavantage: Handler = (path, query) => {
+  if (path !== "/query") return null
   const symbol = query.get("symbol") ?? ""
   switch (query.get("function")) {
     case "OVERVIEW":
@@ -109,15 +113,19 @@ const alphavantage: Handler = (_, query) => {
   }
 }
 
-const mufgFund: Handler = (path) => ({
-  datasets: [{ fund_name: `検証ファンド${path.slice(path.lastIndexOf("/") + 1)}`, nav: 25000 }],
-})
+const mufgFund: Handler = (path) => {
+  const isin = /^\/fund_information_latest\/isin_cd\/([^/]+)$/.exec(path)?.[1]
+  return isin ? { datasets: [{ fund_name: `検証ファンド${isin}`, nav: 25000 }] } : null
+}
 
-const slack: Handler = (path) =>
-  ({
-    "/api/conversations.open": { ok: true, channel: { id: "D_LOCAL" } },
-    "/api/chat.postMessage": { ok: true },
-  })[path] ?? null
+const slack: Handler = (path, _, body) => {
+  if (path === "/api/chat.postMessage") return { ok: true }
+  if (path !== "/api/conversations.open") return null
+  // 実在のSlackと同じく、利用者IDの形でないものは見つからない（Uで始まる）
+  return String(body?.users ?? "").startsWith("U")
+    ? { ok: true, channel: { id: "D_LOCAL" } }
+    : { ok: false, error: "user_not_found" }
+}
 
 const openai: Handler = (path, _, body) => {
   if (path !== "/v1/responses" || !body) return null
@@ -144,11 +152,12 @@ const openai: Handler = (path, _, body) => {
   }
 }
 
-export const HANDLERS: Record<string, Handler> = {
-  "api.jquants.com": jquants,
-  "api.tiingo.com": tiingo,
-  "www.alphavantage.co": alphavantage,
-  "developer.am.mufg.jp": mufgFund,
-  "slack.com": slack,
-  "api.openai.com": openai,
+/** 代替応答を用意する宛先。https の既定ポートと、アプリが使うメソッドだけを受け付ける */
+export const HANDLERS: Record<string, { method: "GET" | "POST"; handle: Handler }> = {
+  "api.jquants.com": { method: "GET", handle: jquants },
+  "api.tiingo.com": { method: "GET", handle: tiingo },
+  "www.alphavantage.co": { method: "GET", handle: alphavantage },
+  "developer.am.mufg.jp": { method: "GET", handle: mufgFund },
+  "slack.com": { method: "POST", handle: slack },
+  "api.openai.com": { method: "POST", handle: openai },
 }

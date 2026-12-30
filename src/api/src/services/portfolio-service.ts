@@ -6,7 +6,7 @@ import { logger } from "../logger.ts"
 import { nowJst } from "../utils/datetime.ts"
 import { listAccounts } from "./account-service.ts"
 import { generateChangeReasons } from "./change-reason.ts"
-import { dividendAfterTax, listHoldings, updateAllHoldingsPl } from "./holding-service.ts"
+import { dividendAfterTax, listHoldings, prefetchQuotes, updateAllHoldingsPl } from "./holding-service.ts"
 import { sendWeeklySummaryNotification } from "./notification.ts"
 import { calculateWeeklyPerformance, getTopBottomPerformers } from "./weekly-performance.ts"
 
@@ -131,11 +131,13 @@ async function previousWeekHistory(tx: Executor, userId: number) {
 
 /**
  * 全銘柄の損益を作り直して履歴を保存し、資産サマリ・週間騰落ランキング・AI解説をSlackへ1通で送る
- * - 変動理由の生成（数分かかる）とSlackへの送信は外部の待ちなので、その前にトランザクションを確定させてDB接続を手放す
+ * - 為替・基準価額の取得、変動理由の生成（数分かかる）、Slackへの送信は外部の待ちなので、トランザクションの外で行う
+ * - 現在値が取れなかった銘柄は failed_symbols で返す（週次ジョブはこれを失敗として数える）
  */
 export async function updateAndNotify(userId: number) {
+  const quotes = await prefetchQuotes(userId)
   const prepared = await withUserTransaction(userId, async (tx) => {
-    await updateAllHoldingsPl(tx, userId)
+    const { failedSymbols } = await updateAllHoldingsPl(tx, userId, quotes)
     const { history: current, summary } = await createPortfolioHistory(tx, userId)
     const previous = await previousWeekHistory(tx, userId)
     const [user] = await tx
@@ -143,6 +145,7 @@ export async function updateAndNotify(userId: number) {
       .from(users)
       .where(eq(users.user_id, userId))
     return {
+      failedSymbols,
       summary,
       slackUserId: user?.slack_user_id ?? null,
       performers: getTopBottomPerformers(await calculateWeeklyPerformance(tx, userId)),
@@ -175,6 +178,12 @@ export async function updateAndNotify(userId: number) {
     action: "bulk_update",
     user_id: userId,
     notification_sent: notificationSent,
+    failed_symbol_count: prepared.failedSymbols.length,
   })
-  return { summary: prepared.summary, notification_sent: notificationSent, timestamp: nowJst() }
+  return {
+    summary: prepared.summary,
+    notification_sent: notificationSent,
+    failed_symbols: prepared.failedSymbols,
+    timestamp: nowJst(),
+  }
 }

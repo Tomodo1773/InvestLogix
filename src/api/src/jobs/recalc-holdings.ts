@@ -2,7 +2,7 @@
  * 日次ジョブ: 全利用者の保有銘柄の損益を再計算する
  * Cloud Run Jobs から `node src/jobs/recalc-holdings.ts` で起動する
  *
- * 1. 保有中の銘柄について外部APIから直近の日足を取得する（DB接続を持たずに待つ）
+ * 1. 保有中の銘柄の直近の日足と、ドル円・投資信託の基準価額を外部APIから取得する（DB接続を持たずに待つ）
  * 2. 利用者単位の1トランザクションで、price_history の upsert・21日より古い行の削除・全 holdings の損益の再計算を確定する
  */
 import { and, eq, gt } from "drizzle-orm"
@@ -10,7 +10,7 @@ import type { User } from "../auth/user-context.ts"
 import { withUserTransaction } from "../db/index.ts"
 import { holdings, stocks } from "../db/schema.ts"
 import { errorMessage, logger } from "../logger.ts"
-import { updateAllHoldingsPl } from "../services/holding-service.ts"
+import { prefetchQuotes, updateAllHoldingsPl } from "../services/holding-service.ts"
 import { type PriceRow, pruneOldPrices, upsertPrices } from "../services/price-history-repo.ts"
 import { fetchDailyPrices } from "../services/stock-price-fetcher.ts"
 import { compareText } from "../utils/text.ts"
@@ -57,13 +57,15 @@ export async function recalcHoldings(user: User): Promise<JobActionResult> {
     else fetched.set(stock.symbol, rows)
   }
 
+  const quotes = await prefetchQuotes(user.user_id)
+
   // 株価の保存と損益の再計算を一緒に確定する（途中で落ちても古い株価と新しい損益が混ざらない）
   const { failedSymbols } = await withUserTransaction(user.user_id, async (tx) => {
     for (const [symbol, rows] of fetched) {
       await upsertPrices(tx, symbol, rows)
       await pruneOldPrices(tx, symbol, PRICE_HISTORY_KEEP_DAYS)
     }
-    return updateAllHoldingsPl(tx, user.user_id)
+    return updateAllHoldingsPl(tx, user.user_id, quotes)
   })
   for (const symbol of failedSymbols) failed.add(symbol)
   return { failedSymbols: [...failed].sort(compareText) }

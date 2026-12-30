@@ -5,6 +5,7 @@ import type { AppEnv } from "../auth/middleware.ts"
 import { type Tx, withUserTransaction } from "../db/index.ts"
 import {
   listHoldings,
+  prefetchQuotes,
   rebuildPosition,
   updateAllHoldingsPl,
   updateHoldingNote,
@@ -34,8 +35,10 @@ export const holdingsRoute = new Hono<AppEnv>({ strict: false })
   })
   .post("/recalculate-all", async (c) => {
     const { user_id } = c.get("user")
+    // 為替・基準価額はトランザクションの外で先に取る（DB接続を持ったまま外部APIを待たない）
+    const quotes = await prefetchQuotes(user_id)
     const holdings = await withUserTransaction(user_id, async (tx) => {
-      const { updatedSymbols } = await updateAllHoldingsPl(tx, user_id)
+      const { updatedSymbols } = await updateAllHoldingsPl(tx, user_id, quotes)
       return (await listHoldings(tx, user_id)).filter((h) => updatedSymbols.includes(h.symbol))
     })
     return c.json(holdings)

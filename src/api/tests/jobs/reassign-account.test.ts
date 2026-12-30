@@ -91,9 +91,17 @@ describe("runReassign", () => {
 })
 
 describe("runCli", () => {
-  it.each(["1e2", "1.5", "-1", "0x10"])("IDに正の整数以外（%j）を指定すると拒否すること", async (raw) => {
+  // PostgreSQL の integer の上限（2147483647）を超える値と、空の要素も拒否する
+  it.each([
+    "1,1e2",
+    "1,1.5",
+    "1,-1",
+    "1,0x10",
+    "1,2147483648",
+    "1,,2",
+  ])("IDに正の整数以外（%j）を指定すると拒否すること", async (raw) => {
     await expect(
-      runCli(["--user-id", "1", "--transaction-ids", `1,${raw}`, "--to-account-id", "1"])
+      runCli(["--user-id", "1", "--transaction-ids", raw, "--to-account-id", "1"])
     ).rejects.toThrow("--transaction-ids には正の整数を指定してください")
   })
 

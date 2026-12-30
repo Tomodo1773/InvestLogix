@@ -27,27 +27,41 @@ async function readBody(body: unknown): Promise<string> {
   return text
 }
 
+/** 本文をJSONとして読む。JSONでなければ undefined（代替応答を返さない） */
+function parseBody(text: string): Record<string, unknown> | null | undefined {
+  if (!text) return null
+  try {
+    return JSON.parse(text) as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+}
+
 const agent = new MockAgent()
 agent.disableNetConnect()
 
-for (const [host, handler] of Object.entries(HANDLERS)) {
+for (const [host, { method: expected, handle }] of Object.entries(HANDLERS)) {
   agent
     .get(`https://${host}`)
     .intercept({ path: () => true, method: () => true })
     .reply(async ({ path, method, body }) => {
       const url = new URL(path, `https://${host}`)
       const text = await readBody(body)
-      const json = text ? (JSON.parse(text) as Record<string, unknown>) : null
-      const answer = handler(url.pathname, url.searchParams, json)
-      // APIキーはクエリにも入るため、宛先はパスまでしか残さない
+      const json = parseBody(text)
+      // メソッド・パス・本文のどれかが想定外なら遮断する
+      const answer =
+        method === expected && json !== undefined ? handle(url.pathname, url.searchParams, json) : null
+      // 例外を投げる前に必ず記録する。APIキーはクエリにも入るため、宛先はパスまでしか残さない
       record({
         method,
         to: `${host}${url.pathname}`,
         blocked: answer === null,
-        ...(json ? { body: json } : {}),
+        ...(text ? { body: json ?? text } : {}),
       })
       if (answer === null) {
-        throw new Error(`代替応答がありません。src/local/fakes.ts に足してください: ${host}${url.pathname}`)
+        throw new Error(
+          `代替応答がありません。src/local/fakes.ts に足してください: ${method} ${host}${url.pathname}`
+        )
       }
       return {
         statusCode: 200,
@@ -58,15 +72,20 @@ for (const [host, handler] of Object.entries(HANDLERS)) {
     .persist()
 }
 
-/** 代替応答を用意していないホストへの通信も記録してから遮断する */
-const recordUnknownHosts =
+/** 代替応答を用意した https の既定ポート以外（別ホスト・http・別ポート）は、記録してから遮断する */
+const KNOWN_ORIGINS = new Set(Object.keys(HANDLERS).map((host) => `https://${host}`))
+const recordUnknownOrigins =
   (dispatch: Dispatcher["dispatch"]): Dispatcher["dispatch"] =>
   (options, handler) => {
-    const host = new URL(String(options.origin)).hostname
-    if (!(host in HANDLERS)) {
-      record({ method: options.method, to: `${host}${String(options.path).split("?")[0]}`, blocked: true })
+    const origin = new URL(String(options.origin))
+    if (!KNOWN_ORIGINS.has(origin.origin)) {
+      record({
+        method: options.method,
+        to: `${origin.host}${String(options.path).split("?")[0]}`,
+        blocked: true,
+      })
     }
     return dispatch(options, handler)
   }
 
-setGlobalDispatcher(agent.compose(recordUnknownHosts))
+setGlobalDispatcher(agent.compose(recordUnknownOrigins))

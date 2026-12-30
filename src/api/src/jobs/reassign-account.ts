@@ -276,18 +276,20 @@ function printReport(report: ReassignReport, applied: boolean) {
   console.log(lines.join("\n"))
 }
 
-/** 正の整数のID。1e2 や 1.5 のような Number() なら通ってしまう書き方を拒否する */
+// IDの列は PostgreSQL の integer
+const MAX_ID = 2_147_483_647
+
+/** 正の整数のID。1e2 や 1.5 のような Number() なら通ってしまう書き方と、integer に収まらない値を拒否する */
 function parseId(raw: string, option: string) {
-  if (!/^[1-9]\d*$/.test(raw)) throw new Error(`${option} には正の整数を指定してください: ${raw}`)
-  return Number(raw)
+  const id = Number(raw)
+  if (!/^[1-9]\d*$/.test(raw) || id > MAX_ID)
+    throw new Error(`${option} には正の整数を指定してください: ${raw}`)
+  return id
 }
 
+/** カンマ区切りのID。"1,,2" のような空の要素も打ち間違いとして拒否する */
 const idList = (raw: string | undefined, option: string) =>
-  (raw ?? "")
-    .split(",")
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .map((part) => parseId(part, option))
+  raw === undefined ? [] : raw.split(",").map((part) => parseId(part.trim(), option))
 
 const optionalId = (raw: string | undefined, option: string) =>
   raw === undefined ? undefined : parseId(raw, option)

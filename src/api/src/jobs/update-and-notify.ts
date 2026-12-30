@@ -1,6 +1,6 @@
 /**
  * 週次ジョブ: Slack通知先を登録済みの全利用者について、ポートフォリオ更新・履歴保存・通知を実行する
- * Cloud Run Jobs から `node src/jobs/update-and-notify.ts` で起動する
+ * Cloud Run Jobs から `node src/api/src/jobs/update-and-notify.ts` で起動する
  */
 import type { User } from "../auth/user-context.ts"
 import { updateAndNotify } from "../services/portfolio-service.ts"

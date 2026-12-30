@@ -33,7 +33,7 @@ model: sonnet
 
 1. まず、カレントディレクトリがsrc/apiであることを確認します。
 2. リポジトリのルートで `sfw pnpm install --frozen-lockfile` を実行して依存関係が最新であることを確認します
-3. src/api で `sfw pnpm test` を実行します（Windows では `TC_HOST=127.0.0.1` を付ける。付けないとコンテナへの接続待ちで止まる）
+3. src/api で `sfw pnpm test` を実行します
 4. テストの実行が完了するまで待機します（PostgreSQLのコンテナを起動するため、Dockerが必要です）
 5. 出力結果を全て収集します
 6. 結果報告レポートを返します

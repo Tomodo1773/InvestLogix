@@ -12,5 +12,5 @@ export class AccountNotFoundError extends Error {}
 /** 売却数量が保有数量を超えている */
 export class InsufficientHoldingQuantityError extends Error {}
 
-/** 入力値が業務ルールに反する（現行の ValueError に相当し、400で返す） */
+/** 入力値が業務ルールに反する（400で返す） */
 export class InvalidRequestError extends Error {}

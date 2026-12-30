@@ -30,7 +30,7 @@ const dividendCreate = dividendItem.extend({
 const importConfirm = z.object({
   account_id: z.number().int(),
   dividends: z.array(
-    // 省略は0、明示的な null は現行と同じくそのまま保存する（集計ではCOALESCEで0扱い）
+    // 省略は0、明示的な null はそのまま保存する（集計ではCOALESCEで0扱い）
     dividendItem.extend({
       tax: numeric(z.number()).nullable().default(0),
       fee: numeric(z.number()).nullable().default(0),

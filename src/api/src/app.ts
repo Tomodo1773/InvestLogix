@@ -27,7 +27,7 @@ app.use("/api/*", requireUser)
 
 /**
  * ドメインエラーからHTTPレスポンスへの変換をここに集約する
- * detailは画面でそのまま利用者に表示されるため日本語にする（現行FastAPIと同じ形）
+ * detailは画面でそのまま利用者に表示されるため日本語にする
  */
 function toErrorResponse(err: Error): [ContentfulStatusCode, string] | undefined {
   if (err instanceof HTTPException) return [err.status as ContentfulStatusCode, err.message]

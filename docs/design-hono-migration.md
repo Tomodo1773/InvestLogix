@@ -39,7 +39,7 @@
 | 実行ランタイム | Python 3.13 / uvicorn | **Node.js 22.19+（Web と同一）** | 標準型ストリップで `node src/server.ts` を直接実行（ビルド・tsx 不要） |
 | Web フレームワーク | FastAPI | **Hono（`strict: false`）+ `@hono/node-server`** | Hono RPC による End-to-End 型共有 |
 | バリデーション | Pydantic v2 / pydantic-settings | **Zod + `@hono/zod-validator`** | 数値クエリは `z.coerce.number()`、真偽値クエリは **`z.stringbool()`** 等を使用 |
-| DB クライアント / ORM | SQLAlchemy 2 + asyncpg / psycopg | **Drizzle ORM + `postgres` (`postgres.js`)** | Drizzle は型安全クエリ専用。TLS 証明書検証を有効化 |
+| DB クライアント / ORM | SQLAlchemy 2 + asyncpg / psycopg | **Drizzle ORM + `postgres` (`postgres.js`)** | Drizzle は型安全クエリ専用。ループバック以外は `ssl: "require"` で暗号化 |
 | マイグレーション | Alembic（25 本） | **手書き連番 SQL + 軽量 runner** | ベースラインは `pg_dump --schema-only` から整形（psql メタコマンド除去） |
 | JWT 検証 | `pyjwt[crypto]` | **`jose`（`createRemoteJWKSet`）** | JWKS キャッシュは `jose` に委譲 |
 | MCP サーバー | `mcp` Python SDK | **`@modelcontextprotocol/sdk`** | `WebStandardStreamableHTTPServerTransport`（stateless・毎リクエスト生成） |
@@ -150,7 +150,7 @@ InvestLogix/
    - **複文 SQL の実行**: `postgres.js` のデフォルト（extended protocol）は複数文を含む SQL を 1 回で流せないため、**simple protocol（`sql.file(path)` または `sql.unsafe(content).simple()`）** を使用する。
    - マイグレーション実行は管理者（`postgres` ロール）で行い、Cloud Run コンテナ起動時には実行しない。
 3. **本番 Supabase への引継ぎ（切替後に 1 回のみ）**
-   - 本番テーブル構造は一切変更しない。管理者（`postgres` ロール・直接接続 5432）で `schema_migrations` テーブルを作成し、`('0000_baseline.sql')` を 1 行 INSERT する（安定稼働後に旧 `alembic_version` を削除）。
+   - 本番テーブル構造は一切変更しない。管理者（`postgres` ロール・直接接続 5432）で `node src/db/migrate.ts --baseline` を実行し、`alembic_version` が最新版（`c7d8e9f0a1b2`）であることを検証したうえで `schema_migrations` に `0000_baseline.sql` を記録する（安定稼働後に旧 `alembic_version` を削除）。
 
 ### 4.3 Hono RPC・型検証・互換性規約
 
@@ -269,5 +269,5 @@ InvestLogix/
    - Jobs（2 本）: `gcloud run jobs update "$job" --image="$IMAGE" --command=node --args="src/api/src/jobs/<job>.ts" --region="$REGION"`
 4. `infra/` で `tofu plan`（実環境との差分ゼロを確認）→ `tofu apply` → PR を `main` へマージする。
 5. スモークテスト：ブラウザ（ダッシュボード・チャート・詳細画面・CSV プレビュー）、MCP（`list_holdings` / `get_price_history`）、Cloud Run Jobs の `recalc-holdings` 手動実行を確認。
-6. 管理者（`postgres` ロール）で Supabase 本番 DB に `schema_migrations` を作成して `('0000_baseline.sql')` を 1 行 INSERT（安定稼働後に `alembic_version` を削除）。
+6. 管理者（`postgres` ロール）で Supabase 本番 DB に `node src/db/migrate.ts --baseline` を 1 回だけ実行し、`alembic_version` の版を検証したうえで `0000_baseline.sql` を適用済みとして記録する（安定稼働後に `alembic_version` を削除）。
 7. **ロールバック**: DB スキーマは不変のため、問題発生時はステップ 3 の逆順で直前の Python イメージ SHA・`APP_MODULE=stock.mcp.app:app`・`--command=python --args=-m,stock.jobs.<job>` を同時に戻し、`infra/` と PR をリバートする。

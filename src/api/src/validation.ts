@@ -32,7 +32,7 @@ const DECIMAL = /^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/
 const INTEGER = /^[+-]?\d+$/
 
 /**
- * 数値の入力。現行（Pydantic）と同じく "100.0" のような数値の文字列も受け付ける
+ * 数値の入力。"100.0" のような数値の文字列も受け付ける
  * - NaN・Infinityは z.number() が拒否する
  */
 export const numeric = <Schema extends ZodType<number, number>>(schema: Schema) =>

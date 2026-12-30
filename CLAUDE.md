@@ -192,7 +192,7 @@ Hono ベースのREST APIとMCPサーバーです。Node.js 22.19 以上でTypeS
 - パッケージを追加するときはadd-npm-packageスキルを利用すること
 - 設定値は `src/config.ts` に集約する。`process.env` を直接読まない（Biomeの `noProcessEnv` で検査）
 - 利用者のデータは `src/db/index.ts` の `withUserTransaction` の中で読み書きする。RLS用の利用者IDはそのトランザクションの間だけ有効
-- 外部APIの呼び出しはトランザクションの外で済ませる（例: `holding-service.ts` の `prefetchQuotes`）。接続を握ったまま外部の応答を待たない
+- 一括処理やバッチで外部APIを待つ処理はトランザクションの外で済ませる（例: `holding-service.ts` の `prefetchQuotes`、`portfolio-service.ts` の `updateAndNotify`）。接続を握ったまま大量・長時間の外部応答を待たない
 - 複数口座（名義）は `accounts` テーブル（`nisa_type`: `adult` / `minor`）で管理し、`transactions` / `dividend` / `portfolio_history` から複合FK `(user_id, account_id)` で所有関係を保証する。`holdings` は `(user_id, symbol)` の全口座合算を保持し、ポジション・実現損益は `src/services/position-calculator.ts`（口座×銘柄ごとの時系列移動平均）と `holding-service.ts` の `rebuildPosition()` に一本化する。NISA年間投資枠は受渡日（`settlement_date`、未設定の過去分は約定日フォールバック）基準で集計する
 - 画面はHono RPC（`hc<AppType>`）でAPIを呼ぶ。ルートの入出力の型がそのまま画面の型になるので、ルートは `zValidator` と戻り値の型を省略しない
 
@@ -210,7 +210,7 @@ APP_TARGET=mcp pnpm dev
 # 型チェック・未使用コード検査
 sfw pnpm check
 
-# テスト実行（api-test-runnerサブエージェントに任せることを推奨。Windowsでは TC_HOST=127.0.0.1 を付ける）
+# テスト実行（api-test-runnerサブエージェントに任せることを推奨）
 sfw pnpm test
 
 # マイグレーション適用（migrations/*.sql を未適用のものだけファイル名順に流す。所有者ロールで実行）

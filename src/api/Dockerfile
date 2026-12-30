@@ -27,5 +27,5 @@ ENV NODE_ENV=production
 USER node
 EXPOSE 8080
 
-# Cloud RunはPORT環境変数を注入する。MCPは APP_TARGET=mcp で起動する（Commit 3）
+# Cloud RunはPORT環境変数を注入する。MCPは APP_TARGET=mcp で起動する
 CMD ["node", "src/api/src/server.ts"]

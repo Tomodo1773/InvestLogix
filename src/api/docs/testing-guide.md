@@ -6,7 +6,7 @@ AI がテストコードを実装するときに読む最小限のガイド。�
 
 - Vitest + Testcontainers（PostgreSQL 16）。`tests/global-setup.ts` がコンテナを1つ立て、`migrations/` を流してから全テストを走らせる
 - コンテナを共有するため、ファイルは並列に流さない。DBを使うテストは `beforeEach` で `resetDatabase(owner)` を呼んで空にする
-- 実行は api-test-runner サブエージェント推奨（直接実行する場合は `src/api` で `sfw pnpm test`。Windows では `TC_HOST=127.0.0.1` を付ける）
+- 実行は api-test-runner サブエージェント推奨（直接実行する場合は `src/api` で `sfw pnpm test`）
 
 - スキーマは `migrations/*.sql` で作る。`src/db/schema.ts` だけを変えてマイグレーションを足さないと、実DBとずれて失敗する
 - 通常のテストは所有者（`ownerDatabase()`）でデータを準備・確認し、RLSを迂回する（`user_id` の絞り込み漏れをRLSに隠させないため）。RLSを確かめるときだけ `appDatabase()` を使う。本番のアプリと同じ `investlogix_app` でつながる

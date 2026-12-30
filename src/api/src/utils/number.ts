@@ -2,7 +2,7 @@
  * Pythonの round(value, digits) と同じ結果を返す
  * - 浮動小数点数が表す正確な10進値を、最も近い digits 桁の10進数へ丸める（2.675 は 2.67499… なので 2.67）
  * - 正確にちょうど半分のときだけ偶数へ寄せる（0.125 → 0.12）
- * CSVの差分検出キーを現行と一致させるため、Math.round や「10^n 倍して丸める」方式は使わない
+ * 既存データとのCSV差分検出キーを一致させるため、Math.round や「10^n 倍して丸める」方式は使わない
  */
 export function roundHalfEven(value: number, digits: number): number {
   if (!Number.isFinite(value) || Math.abs(value) >= 1e21) return value

@@ -74,7 +74,7 @@ const closes = dailyCloses("8058")
 const latest = closes.at(-1)![1]
 const holdingsSql =
   "SELECT user_id, symbol, current_price, unrealized_pl FROM holdings ORDER BY user_id, symbol"
-// 損益は浮動小数の掛け算なので、誤差の範囲で比べる（現行の pytest.approx と同じ）
+// 損益は浮動小数の掛け算なので、誤差の範囲で比べる
 const updated8058 = (user_id: number) => ({
   user_id,
   symbol: "8058",

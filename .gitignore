@@ -22,9 +22,8 @@ build/
 *.db-wal
 *.db-journal
 
-# Python cache
+# Python cache（旧Python実装の手元の残骸も無視する）
 .pytest_cache/
-.ruff_cache/
 .uv_cache/
 .uv-cache/
 

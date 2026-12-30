@@ -25,6 +25,8 @@ resource "google_cloud_run_v2_job" "jobs" {
           }
         }
 
+        # Cloud Run Jobs は HTTP 経由の認証を持たないため、CF_ACCESS_* を必須にする
+        # ENVIRONMENT=production は付けない（ログ形式は ENVIRONMENT に依らず JSON）。
         env {
           name  = "DB_USER"
           value = var.db_user

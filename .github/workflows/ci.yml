@@ -151,6 +151,15 @@ jobs:
           check http://127.0.0.1:8080/api/v1/users/me GET
           check http://127.0.0.1:8081/mcp POST
 
+      - name: Check jobs and migrate load in production image
+        run: |
+          docker run --rm investlogix-api:ci node -e '
+            await import("./src/api/src/jobs/recalc-holdings.ts")
+            await import("./src/api/src/jobs/update-and-notify.ts")
+            await import("./src/api/src/jobs/reassign-account.ts")
+            await import("./src/api/src/db/migrate.ts")
+          '
+
       - name: Show container logs
         if: always()
         run: |

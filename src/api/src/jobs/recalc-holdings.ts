@@ -1,6 +1,6 @@
 /**
  * 日次ジョブ: 全利用者の保有銘柄の損益を再計算する
- * Cloud Run Jobs から `node src/jobs/recalc-holdings.ts` で起動する
+ * Cloud Run Jobs から `node src/api/src/jobs/recalc-holdings.ts` で起動する
  *
  * 1. 保有中の銘柄の直近の日足と、ドル円・投資信託の基準価額を外部APIから取得する（DB接続を持たずに待つ）
  * 2. 利用者単位の1トランザクションで、price_history の upsert・21日より古い行の削除・全 holdings の損益の再計算を確定する

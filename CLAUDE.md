@@ -2,11 +2,34 @@
 
 ユーザからの問いかけには必ず日本語で返答してください。
 
+## 完了条件
+
+コードを変えたら、次がそろうまで完了にしない。動きを変えない整理でも同じ。
+
+1. 起動して自分で操作し、依頼どおりに動くのを確かめた。
+2. 同じ操作をなぞるテストがあり、処理を壊すと落ちる。画面はブラウザから、それ以外は届くイベントや呼び出しから始めて、表示・保存・送信の結果まで見る。
+3. 失敗したとき、利用者に失敗だと分かる。「無い」と「調べられなかった」を混ぜない。
+4. 外部サービスの呼び方と設定値は、記憶でなく、公式の資料か本物の応答で確かめた。
+5. `sfw pnpm verify` が通った。
+6. この会話を見ていない別のAIが、依頼と差分を見比べた。
+
+そろわない条件、人の手が要る作業、本物でまだ試していないことは、PRと最後の返信に書く。
+
+### このリポジトリでは
+
+- 起動: `pnpm local:dev`（画面 http://127.0.0.1:5180）。ジョブは `pnpm local:job <名前>`。操作のしかたは `check-app` スキル。
+- テストの手本: 画面は `src/web/e2e/app.spec.ts`、APIは `src/api/tests/api/holdings.test.ts`、ジョブは `src/api/tests/integration/jobs.test.ts`、既存データを書き換えるマイグレーションは `src/api/tests/db/migrate.test.ts`。`vi.mock("@/lib/…")` で自分のコードを差し替えた画面のテストは手本にしない。
+- 見直しの観点: `lean-code-review` スキル。手元に無ければ、repo-standardsの `skills/lean-code-review/SKILL.md` を読む。
+- マージしても本番に入らないもの: `src/api/migrations/`（`pnpm migrate`）、`infra/`（`tofu apply`）
+- 鍵は、API・MCP・ジョブに別々に渡している（`infra/locals.tf`）。使う処理を増やしたら、そこにも足す。
+- 利用者のデータを返すGETを足したら、`src/api/tests/api/user-isolation.ts` の一覧にも足す。
+- 検査や検証環境のしくみを変えるときは、先に `docs/adr/0005-offline-verification.md` と、repo-standardsの `verification.md` を読む。
+
 ## サービスレベル
 
 「**設計の質は 1,000 人規模を意識、運用コストと手段は 1 人規模に合わせる**」というバランスを取ります。
 
-学習目的で、N+1 解消・適切なインデックス・認可境界・構造化ログ・主要ユースケースの正常系テストといった「中規模 SaaS の教科書的な品質基準」を満たすことを設計判断の軸とします。
+学習目的で、N+1 解消・適切なインデックス・認可境界・構造化ログ・主要ユースケースのテストといった「中規模 SaaS の教科書的な品質基準」を満たすことを設計判断の軸とします。
 
 ただし以下は個人利用の現実に合わせます。「1,000 人規模に耐えない」という理由で否定しないでください：
 
@@ -26,27 +49,9 @@
 - サイクロマチック複雑度（循環的複雑度）を増大させずに済む場合を除き、後方互換性のためのシムやフォールバックパスは設けないこと。
 - レビュー等で指摘された問題は「今回のタスクで新規に導入したものではない既存コードの問題」であっても、直すべきものは直す。「スコープ外」を理由に見送らない。
 
-## テスト方針
+## 手元で動かして確かめる
 
-- カバレッジだけを追い求めず、開発者が認知・管理できる範囲に留める
-- 正常系を中心にテストを実装
-- 異常系は必要最低限のものに限定
-- 1人開発のため、過度な品質は追求しない
-- 外部リソース中心でモック中心になるテストは見送る
-
-### 変更に合わせた検証
-
-- 機能追加では、新しい振る舞いを検証するテストを追加・更新する。既存のテストで十分なら、どのテストで確認できるかをPRに書く
-- 不具合修正では、まず修正前に失敗する再現テストを書き、修正後に通ることを確認する
-- 利用者のデータを返すGETを足したら `src/api/tests/api/user-isolation.ts` の一覧に加える
-- ジョブの追加・変更は `src/api/tests/integration/`、画面・Worker・APIのつなぎ目の変更は `src/web/e2e/` を検討する。既存のテストで確認できるなら増やさない
-- 外部APIを足すときは `src/api/src/local/fakes.ts`（検証環境）と `src/api/tests/api/fixtures.ts`（テスト）に代替応答を足す。未登録の通信は検査が失敗する
-- 既存データを書き換えるマイグレーションは、直前の版にデータを入れてから適用するテストを書く（例: `src/api/tests/db/migrate.test.ts`）
-- 本番のコードにテスト用の分岐を作らない
-
-### 手元で動かして確かめる
-
-画面、API、ジョブの振る舞いを変えたら、テストだけで済ませず、起動して自分で操作し、結果を見て直す。鍵は不要（Dockerは必要）。リポジトリのルートで実行する。
+鍵は不要（Dockerは必要）。リポジトリのルートで実行する。
 
 ```bash
 pnpm local:dev                       # 検証用データ入りで起動。画面 http://127.0.0.1:5180、API :8010、MCP :8011
@@ -60,55 +65,17 @@ sfw pnpm verify                      # PR前の一括検証（リント・型・
 - 初回のブラウザテストの前に `src/web` で `sfw pnpm exec playwright install chromium --only-shell` を実行する。同梱のChromiumを使う環境では `CHROMIUM_PATH` で場所を渡す
 - 確認できない範囲は `docs/adr/0005-offline-verification.md` を参照
 
-## プロジェクト概要
+## 構成
 
-InvestLogixは、日本株と米国株のポートフォリオを管理するためのWebアプリケーションです。取引記録、保有株管理、配当管理、ポートフォリオ分析、Slack通知などの機能を提供します。
+日本株と米国株のポートフォリオを管理するWebアプリケーションです。取引記録、保有株管理、配当管理、ポートフォリオ分析、Slack通知などの機能を持ちます。
 
-- **バックエンド (src/api)**: Hono（Node.js・TypeScript）ベースのREST APIとMCPサーバー
+- `src/api`: REST API、MCPサーバー、ジョブ（Hono）
+- `src/web`: SPA（React + Vite）と、APIへ中継するWorker
+- `infra`: Google Cloud（OpenTofu）
 
-ルートが pnpm ワークスペース（`src/api` と `src/web`）です。依存の追加・インストールはルートで行い、ロックファイルはルートの `pnpm-lock.yaml` だけです。
-- **フロントエンド (src/web)**: React + Vite ベースのSPA
+ルートが pnpm ワークスペース（`src/api` と `src/web`）です。依存の追加は `add-npm-package` スキルを使い、ルートで行います。ロックファイルはルートの `pnpm-lock.yaml` だけです。Biomeのバージョンはルートの `package.json` を唯一の情報源とし、pre-commitもルートの `pnpm exec biome` を使います。
 
-## リポジトリ構成
-
-```
-InvestLogix/
-├── src/
-│   ├── api/                    # バックエンドAPI (Hono)
-│   │   ├── src/                # メインアプリケーションコード（routes・services・mcp・jobs・db・auth）
-│   │   ├── src/local/          # 鍵なしで動かす検証環境（pnpm local:dev）
-│   │   ├── migrations/         # DBマイグレーション（SQL）
-│   │   ├── tests/              # テストコード（Vitest）
-│   │   ├── Dockerfile          # API・MCP・ジョブ共通のイメージ（ビルドはルートをコンテキストにする）
-│   │   └── package.json
-│   ├── web/                    # フロントエンド (React + Vite)
-│   │   ├── src/                # ソースコード
-│   │   └── package.json        # Node.js依存関係
-│   ├── Dockerfile              # 開発用PostgreSQLのイメージ
-│   └── docker-compose.yaml     # 開発用PostgreSQL（pnpm devで使う場合）
-├── package.json / pnpm-workspace.yaml / pnpm-lock.yaml / biome.json  # ワークスペース共通
-├── infra/                      # Google Cloud インフラ (OpenTofu)
-├── csv/                        # データサンプル
-├── samples/                    # SBI証券エクスポートcsvサンプル
-│   └── sbi_export_file/
-│       ├── SaveFile_000001_000137.csv  # 円建て口座のサンプル(cp932エンコーディング)
-│       └── yakujo20260201135112.csv    # 外貨建て口座のサンプル(cp932エンコーディング)
-└── .github/workflows/          # CI/CD定義
-```
-
-## CI/CD
-
-`.github/workflows/` にCI/CD定義があります。
-
-| ワークフロー | 説明 |
-|-------------|------|
-| `ci.yml` | 全検査。`check`（Biome・型・knip）、`test`（API・Web）、`e2e`（ブラウザ）、`docker-smoke`（本番イメージの起動確認）を `build` が集約する |
-| `api-cd.yml` | バックエンドのCloud Runへのデプロイ（main push時） |
-| `web-cd.yml` | フロントエンドのCloudflare Workersへのデプロイ（main push時） |
-| `codeql.yml` | CodeQLによるコード解析 |
-| `agent-docs-sync.yml` | 指示ファイルとスキルの同期チェック |
-
-Biomeのバージョンはルートの `package.json` を唯一の情報源とします。pre-commit（`.pre-commit-config.yaml`）もルートの `pnpm exec biome` を使います。
+SBI証券のcsvのサンプルは `samples/sbi_export_file/` にあります（円建てと外貨建て。どちらもcp932）。
 
 ## フロントエンド (src/web)
 
@@ -119,120 +86,28 @@ React + Vite ベースのSPAです。Cloudflare Workers（Static Assets）でデ
 - Workersランタイムの型 `worker-configuration.d.ts` は生成物なのでコミットしない（gitignore済み）。14000行超あるうえ、`wrangler types` がローカルの `.dev.vars` の変数名を取り込むためマシン間で内容が一致しない。`sfw pnpm typecheck` が毎回先頭で生成するので、手動実行は不要（単体で回したいときは `sfw pnpm cf-typegen`）
 - `compatibility_date` は同梱 workerd がサポートする上限日以下にする。超えると `wrangler dev` が起動しない。制約は一方向（wrangler を上げると上限が上がるだけ）なので、**依存更新に追随して上げる必要はない**。日付でゲートされた挙動が欲しいときだけ意図して上げる
 - `worker/` は Workers ランタイム、`src/` は DOM で型が衝突するため tsconfig を分けている。`sfw pnpm typecheck` は両方を検査する
-
-### 実装手順
-
-1. 実装計画を立てる。セッション内ですでにプランニングが終わっている場合は不要
-2. コードを実装する
-3. ルートで `sfw pnpm install` を実行し、Socket Firewallを通して依存関係を更新する
-4. テストコードを実装する（`src/web/docs/testing-guide.md`を参照）
-5. `sfw pnpm check` を実行し、lint/format/typecheck/knipが通ることを確認する
-6. `sfw pnpm test`でテストを実行する
-7. ドキュメント(AGENTS.md/CLAUDE.md, README.md)を更新する
-8. コミットする
-
-### 実装の指針
-
-- バックエンドAPIを呼び出す必要が出たときはsrc/apiを参照して仕様を確認する。
-- パッケージを追加するときはadd-npm-packageスキルを利用すること
-
-### コーディングスタイル
-
-- **TypeScript**: 型定義を義務付け(strict mode有効)
-- **フォーマッタ/リンタ**: Biome(行長110文字以内)
-- **コードスタイル**:
-  - インデント: スペース2文字
-  - クォート: ダブルクォート
-  - セミコロン: 必要な箇所のみ
-  - 末尾カンマ: ES5形式
-- **命名規則**:
-  - コンポーネント: PascalCase
-  - 関数/変数: camelCase
-  - 定数: UPPER_SNAKE_CASE
-  - ファイル名: kebab-case (コンポーネントはPascalCaseも可)
-
-### コマンド
-
-**注意**: 以下のコマンドは `src/web` ディレクトリで実行する必要があります（依存関係のインストールだけはルート）。
-
-```bash
-# 開発サーバーの起動（/api は localhost:8000 のAPIへ転送する）
-pnpm dev
-
-# ビルド
-sfw pnpm build
-
-# 型チェック、リンティング、フォーマット、依存関係チェック
-sfw pnpm check
-
-# テスト実行
-sfw pnpm test
-
-# プレビュー(ビルド後)
-pnpm preview
-```
+- ファイル名はkebab-case（コンポーネントはPascalCaseも可）
+- `src/web` の `pnpm dev` は、`/api` を `localhost:8000` のAPIへ転送する
 
 ## バックエンドAPI (src/api)
 
 Hono ベースのREST APIとMCPサーバーです。Node.js 22.19 以上でTypeScriptを型除去のまま直接実行し（ビルド工程なし）、PostgreSQLへ Drizzle ORM（postgres.js）で接続します。API・MCP・ジョブは同じDockerイメージで動き、`APP_TARGET`（`api` / `mcp`）で起動するサーバーを切り替えます。
 
-### 実装手順
-
-1. 実装計画を立てる。セッション内ですでにプランニングが終わっている場合は不要
-2. コードを実装する
-3. ルートで `sfw pnpm install` を実行し、Socket Firewallを通して依存関係をインストールする
-4. テストコードを実装する（`src/api/docs/testing-guide.md`を参照）
-5. ルートで `sfw pnpm exec biome check --write .` を実行し、整形とリントを通す
-6. `sfw pnpm check`（型・knip）を通し、api-test-runnerサブエージェントでテストを行う
-7. ドキュメント(AGENTS.md/CLAUDE.md, README.md)を更新する
-8. コミットする
-
 ### 実装の指針
 
-- パッケージを追加するときはadd-npm-packageスキルを利用すること
 - 設定値は `src/config.ts` に集約する。`process.env` を直接読まない（Biomeの `noProcessEnv` で検査）
 - 利用者のデータは `src/db/index.ts` の `withUserTransaction` の中で読み書きする。RLS用の利用者IDはそのトランザクションの間だけ有効
 - 一括処理やバッチで外部APIを待つ処理はトランザクションの外で済ませる（例: `holding-service.ts` の `prefetchQuotes`、`portfolio-service.ts` の `updateAndNotify`）。接続を握ったまま大量・長時間の外部応答を待たない
 - 複数口座（名義）は `accounts` テーブル（`nisa_type`: `adult` / `minor`）で管理し、`transactions` / `dividend` / `portfolio_history` から複合FK `(user_id, account_id)` で所有関係を保証する。`holdings` は `(user_id, symbol)` の全口座合算を保持し、ポジション・実現損益は `src/services/position-calculator.ts`（口座×銘柄ごとの時系列移動平均）と `holding-service.ts` の `rebuildPosition()` に一本化する。NISA年間投資枠は受渡日（`settlement_date`、未設定の過去分は約定日フォールバック）基準で集計する
 - 画面はHono RPC（`hc<AppType>`）でAPIを呼ぶ。ルートの入出力の型がそのまま画面の型になるので、ルートは `zValidator` と戻り値の型を省略しない
-
-### コマンド
-
-**注意**: 以下のコマンドは `src/api` ディレクトリで実行する必要があります（依存関係のインストールだけはルート）。
-
-```bash
-# 開発サーバ起動（.env を読み、変更で再起動。ポートは .env の PORT）
-pnpm dev
-
-# MCPサーバ起動（Streamable HTTP: http://localhost:<PORT>/mcp）
-APP_TARGET=mcp pnpm dev
-
-# 型チェック・未使用コード検査
-sfw pnpm check
-
-# テスト実行（api-test-runnerサブエージェントに任せることを推奨）
-sfw pnpm test
-
-# マイグレーション適用（migrations/*.sql を未適用のものだけファイル名順に流す。所有者ロールで実行）
-pnpm migrate
-```
-
-マイグレーションは `migrations/` に連番のSQLを手で足します。適用済みは `schema_migrations` に記録されます。旧Alembicで作った本番DBには、切替時に1回だけ `node src/db/migrate.ts --baseline` でベースラインを記録します（`infra/README.md`）。
+- `src/api` の `pnpm dev` は `.env` を読んで起動する（ポートは `PORT`）。MCPサーバーは `APP_TARGET=mcp pnpm dev`
+- マイグレーションは `migrations/` に連番のSQLを手で足し、`pnpm migrate` で未適用のものだけをファイル名順に流す（所有者ロールで実行）。旧Alembicで作った本番DBには、切替時に1回だけ `node src/db/migrate.ts --baseline` でベースラインを記録する（`infra/README.md`）
 
 ### 認証認可
 
 本人確認とログインセッションは **Cloudflare Access** に委譲する。アプリはパスワードも独自トークンも持たない。判断の経緯は `docs/adr/0004-cloudflare-access-authentication.md`。
 
-処理の流れはフレームワーク非依存の中核と、REST/MCP固有の入口に分かれる。
-
-| ファイル | 責務 |
-|---------|------|
-| `src/auth/cloudflare-access.ts` | `Cf-Access-Jwt-Assertion` の検証（JWKS取得・署名・issuer・audience・有効期限）。DBにもHonoにも依存しない |
-| `src/auth/user-context.ts` | Accessが確認済みのメールアドレスからアプリ内 `users` を解決する。JWTの `sub` はAccess applicationごとに変わりうるため紐付けキーにしない |
-| `src/auth/middleware.ts` | Honoのミドルウェアとして利用者をコンテキストへ載せる（`requireUser` / `requireAdmin`）。REST/MCP共通 |
-| `src/db/index.ts` | `withUserTransaction` で利用者IDをRLSへ設定したトランザクションを開く |
-| `src/mcp/` | MCP全体へ認証を強制し、RLS済みのトランザクションからService層を呼ぶ |
-
+- 利用者は、Accessが確認済みのメールアドレスで `users` と結び付ける。JWTの `sub` はAccess applicationごとに変わりうるため使わない
 - 認証は `app.use("/api/*", requireUser)` と `mcpApp.use("/mcp", requireUser)` で入口全体に掛ける。ルート単位で書き忘れても素通りしない
 - Cloud Run の `*.run.app` は公開されたままなので、この検証がCloudflareを迂回した直アクセスの防波堤になる
 - 未認証は401、Access認証済みだがアプリ未登録は403
@@ -249,25 +124,16 @@ pnpm migrate
 | ローカル開発 | `.env` の `DEV_AUTH_EMAIL`。そのメールアドレスのユーザーとして扱う。`ENVIRONMENT=production` では設定できず、設定されていると起動時に失敗する |
 | テスト | `tests/helpers.ts` の `authenticateAs` / `tests/api/fixtures.ts` の `authUser`（`DEV_AUTH_EMAIL` を差し替える）。ユーザー解決とRLSは本番と同じ経路を通る |
 
-### コーディングスタイル
+### 書き方
 
-- **TypeScript**: strict mode。Node.jsの型除去で動く構文だけを使う（`enum`・名前空間・パラメータプロパティは不可）。importは拡張子 `.ts` まで書く
-- **フォーマッタ/リンタ**: Biome（行長110文字以内、設定はルートの `biome.json`）
-- **命名規則**: ファイル名はkebab-case、関数/変数はcamelCase、型/クラスはPascalCase。APIのJSONのキーは画面との互換のためsnake_case
+- Node.jsの型除去で動く構文だけを使う（`enum`・名前空間・パラメータプロパティは不可）。importは拡張子 `.ts` まで書く
+- ファイル名はkebab-case。APIのJSONのキーは画面との互換のためsnake_case
 
-### バッチジョブ
+### ジョブ
 
-`src/api/src/jobs/` 配下にバッチジョブを実装しています。Google Cloud Run Jobs から `node src/api/src/jobs/<job-name>.ts` の形で起動します（作業ディレクトリはイメージの `/app`）。
+`src/jobs/` のジョブは、Google Cloud Run Jobsから `node src/api/src/jobs/<job-name>.ts` で起動します（作業ディレクトリはイメージの `/app`）。`reassign-account` は既定が `--dry-run` で、`--apply` を付けると確定します。
 
-| ジョブ | 説明 |
-|--------|------|
-| `recalc-holdings` | 保有銘柄の最新価格を取得して `price_history` に upsert し、全 holdings の損益を再計算 |
-| `update-and-notify` | ポートフォリオ全体を更新して履歴（全体合算＋口座別スナップショット）に保存し、Slack 通知を送信 |
-| `reassign-account` | 口座の作成・既存ジュニアNISAデータ移行・誤取込の口座訂正と全銘柄リビルド（デフォルト `--dry-run`、`--apply` で確定） |
-
-手元で試すときは、検証環境（`pnpm local:dev`）を起動したまま、ルートで `pnpm local:job recalc_holdings` を実行します。
-
-株価は `price_history` テーブル（直近21日分を保持）から読み込みます。外部 API への問い合わせは原則として日次バッチに集約しているため、API ハンドラ側からは外部呼び出しを行わずに DB を引く設計です。
+株価は `price_history` テーブル（直近21日分を保持）から読みます。外部APIへの問い合わせは日次ジョブに集約しているので、APIハンドラからは外部を呼びません。
 
 ### 日時の取り扱い
 

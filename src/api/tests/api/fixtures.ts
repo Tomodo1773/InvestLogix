@@ -1,5 +1,6 @@
 /**
  * APIの結合テストの共通部品
+ * - データはAPIから作る。DBへ直接入れると、保有株の自動更新などを通らない
  * - 外部APIはHTTPの層で差し替える（現行の conftest.py の mock_external_apis と同じ応答）
  * - 株価は取引登録時に外部APIから補填され price_history に入る。「更新後の株価」はDBを書き換えて再現する
  */

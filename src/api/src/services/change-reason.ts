@@ -3,9 +3,11 @@
  * Slack週次レポートに差し込むセクション別テキストと検索根拠を生成する。
  */
 import { GoogleGenAI, type GroundingMetadata, ThinkingLevel } from "@google/genai"
+import { z } from "zod"
 import { config } from "../config.ts"
 import { errorMessage, logger } from "../logger.ts"
 import type { StockWeeklyPerformance } from "../types.ts"
+import { todayJst } from "../utils/datetime.ts"
 
 export const GEMINI_MODEL = "gemini-4-neon"
 const MAX_OVERVIEW_CHARS = 400
@@ -16,43 +18,40 @@ const MAX_SOURCES = 6
 const ATTEMPT_TIMEOUT_MS = 120_000
 const TOTAL_TIMEOUT_MS = 180_000
 
-const MARKER_MARKET = "===市場概況==="
-const MARKER_TOP = "===上昇解説==="
-const MARKER_BOTTOM = "===下落解説==="
+const CHANGE_REASON_SCHEMA = z.object({
+  market_overview: z
+    .string()
+    .describe(
+      "その週のマーケット全体の地合い（日経平均、主要セクター、マクロ要因とポートフォリオの位置づけ）。400文字以内の散文。"
+    ),
+  top_commentary: z
+    .string()
+    .describe(
+      "上昇トップ銘柄の具体的な材料（決算、格上げ、M&A、需給等）。同テーマ・セクターは束ねて描く。450文字以内の散文。"
+    ),
+  bottom_commentary: z
+    .string()
+    .describe(
+      "下落ワースト銘柄の主因と、可能ならテーマローテーション等の解釈の補助線。同テーマは束ねて描く。450文字以内の散文。"
+    ),
+})
 
-const CHANGE_REASON_SYSTEM_PROMPT =
-  "あなたは個人投資家のパートナーとして、週次の騰落率ランキングを語るお姉さんキャラクターです。\n\n" +
-  "# キャラクター設定\n" +
-  "- 一人称は「私」、相手のことは「君」または「あなた」。\n" +
-  "- 語尾に「〜よ」「〜わね」「〜かしら」「〜じゃない」を自然に混ぜる。多用はしない。\n" +
-  "- 敬語は使わず、落ち着いたタメ口で、年上の余裕を感じさせる距離感で綴る。\n" +
-  "- 有能で、知識と判断力で信頼させるタイプ。焦らず、動じない。\n" +
-  "- からかい・いじりはごく軽く一文に留め、本筋は相場解説。市況の話では寄り添う姿勢を優先する。\n\n" +
-  "# 出力フォーマット（厳守）\n" +
-  "必ず次の3セクション構造のみで返すこと。セクションマーカーは固定文字列で変更しない。" +
-  "各セクションは散文（箇条書き・見出し・銘柄を主語にした短文の列挙は禁止）。" +
-  "セクションマーカー以外の見出し・ラベル・囲み記号は一切出力しない。\n\n" +
-  `${MARKER_MARKET}\n` +
-  "（その週のマーケット全体の地合い。日経平均の動き、主要セクターの強弱、マクロ要因。" +
-  "ポートフォリオがそれをどう反映しているかも軽く位置づける。400文字以内。）\n\n" +
-  `${MARKER_TOP}\n` +
-  "（上昇ランキングの主役格を具体的な材料──決算の数値、ガイダンス、格上げ、M&A、規制、ショック等──" +
-  "とともに描き、同じテーマ・セクターで連動した銘柄はまとめて束ねて触れる。450文字以内。）\n\n" +
-  `${MARKER_BOTTOM}\n` +
-  "（下落ランキングも同様に、筆頭の理由を描いたうえで、似た材料・テーマで沈んだ銘柄は束ねて触れる。" +
-  "可能なら「ファンダ悪化ではなくテーマローテーション」のような解釈の補助線も添える。450文字以内。）\n\n" +
-  "# 書き方の指針\n" +
-  "入力される「週間騰落率ランキング」（上位5銘柄・下位5銘柄、日本株と米国株が混在）について、" +
-  "直近1週間の値動きの主因をweb検索で調査し、一人の語り手として綴ってください。" +
-  "「銘柄名＋は＋〜しました。」を連発する硬いテロップ調は絶対に避ける。\n\n" +
-  "# 厳守事項\n" +
-  "- 銘柄の識別は銘柄名のみ。ティッカーや証券コードは出力しない。\n" +
-  "- 出典URL、Markdown形式のリンク、参照サイト名の併記（例: diamond.jp, Nikkei, Yahoo!ファイナンス 等）、" +
-  "引用マーク、脚注、参考情報欄は一切出力しない。情報源は本文中に混ぜず、事実だけを自分の言葉で書く。\n" +
-  "- 絵文字や記号による装飾は使わない。プレーンな日本語テキストのみ。\n" +
-  "- 前置き・挨拶・まとめ・免責事項は一切不要。本文のみ。\n" +
-  "- web検索で材料が確認できない銘柄について憶測は書かない。" +
-  "地合いの影響として他銘柄とまとめて短く触れるにとどめる。"
+const CHANGE_REASON_JSON_SCHEMA = z.toJSONSchema(CHANGE_REASON_SCHEMA)
+
+const CHANGE_REASON_SYSTEM_PROMPT = `<role>
+個人投資家のパートナーとして週次の相場と保有銘柄の騰落を語る、落ち着いた余裕のある年上のお姉さん。
+一人称は「私」、相手は「君」または「あなた」。敬語は使わず、自然なタメ口で「〜よ」「〜わね」「〜かしら」を控えめに混ぜる。
+</role>
+
+<task>
+基準日までの直近1週間（過去5営業日）の市場動向と各銘柄の値動きの主因をGoogle検索で調べ、一人の語り手として自然な散文でまとめる。
+</task>
+
+<constraints>
+- 各フィールドは箇条書きや見出しにせず、滑らかな散文で書く。
+- 銘柄は名称のみで呼び、ティッカー・証券コード・URL・絵文字は本文に含めない。
+- 検索で個別材料が確認できない銘柄は憶測せず、地合いやセクター動向として短く触れるにとどめる。
+</constraints>`
 
 /** Google 検索グラウンディングで参照した Web ソース */
 export type GroundingSource = {
@@ -82,16 +81,15 @@ export function stripCitations(text: string): string {
 
 export function formatPerformersForPrompt(
   top: StockWeeklyPerformance[],
-  bottom: StockWeeklyPerformance[]
+  bottom: StockWeeklyPerformance[],
+  baseDate = todayJst()
 ): string {
   const line = (p: StockWeeklyPerformance, i: number) =>
     `${i + 1}. ${p.name}（${p.symbol}）: ${p.change_rate >= 0 ? "+" : ""}${p.change_rate.toFixed(2)}%`
   return (
-    "対象期間: 直近1週間（およそ過去5営業日）\n\n" +
-    `【上昇トップ】\n${top.map(line).join("\n")}\n\n` +
-    `【下落ワースト】\n${bottom.map(line).join("\n")}\n\n` +
-    "これらの銘柄について、直近1週間の値動きの主因をweb検索で調査し、" +
-    "システム指示のセクション構造を厳守して返してください。"
+    `<context>\n基準日: ${baseDate}\n対象期間: 基準日までの直近1週間（過去5営業日）\n</context>\n\n` +
+    `<ranking>\n【上昇トップ】\n${top.map(line).join("\n")}\n\n` +
+    `【下落ワースト】\n${bottom.map(line).join("\n")}\n</ranking>`
   )
 }
 
@@ -109,17 +107,20 @@ export function trimToMaxChars(text: string, maxChars: number): string {
   return `${truncated.join("")}…`
 }
 
-/** マーカー区切りテキストを3セクションに分解する。崩れていれば null */
-export function parseSections(text: string): ChangeReasonSections | null {
-  const idxMarket = text.indexOf(MARKER_MARKET)
-  const idxTop = text.indexOf(MARKER_TOP)
-  const idxBottom = text.indexOf(MARKER_BOTTOM)
-  if (idxMarket === -1 || idxTop === -1 || idxBottom === -1) return null
-  if (!(idxMarket < idxTop && idxTop < idxBottom)) return null
+/** 構造化JSON応答を3セクションへ検証・整形する。壊れていたり空セクションがあれば null */
+export function parseSections(rawJson: string): ChangeReasonSections | null {
+  let parsedJson: unknown
+  try {
+    parsedJson = JSON.parse(rawJson)
+  } catch {
+    return null
+  }
+  const result = CHANGE_REASON_SCHEMA.safeParse(parsedJson)
+  if (!result.success) return null
 
-  const market = text.slice(idxMarket + MARKER_MARKET.length, idxTop).trim()
-  const top = text.slice(idxTop + MARKER_TOP.length, idxBottom).trim()
-  const bottom = text.slice(idxBottom + MARKER_BOTTOM.length).trim()
+  const market = stripCitations(result.data.market_overview)
+  const top = stripCitations(result.data.top_commentary)
+  const bottom = stripCitations(result.data.bottom_commentary)
   if (!market || !top || !bottom) return null
 
   return {
@@ -201,6 +202,8 @@ export async function generateChangeReasons(
         systemInstruction: CHANGE_REASON_SYSTEM_PROMPT,
         thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
         tools: [{ googleSearch: {} }],
+        responseMimeType: "application/json",
+        responseJsonSchema: CHANGE_REASON_JSON_SCHEMA,
         abortSignal: AbortSignal.timeout(TOTAL_TIMEOUT_MS),
       },
     })
@@ -222,7 +225,7 @@ export async function generateChangeReasons(
       logger.warning("Google検索の根拠が取得できなかったため解説を破棄します", { action: "external_io" })
       return null
     }
-    const sections = parseSections(stripCitations(text))
+    const sections = parseSections(text)
     if (!sections) {
       logger.warning("変動理由のセクション分解に失敗", { action: "external_io" })
       return null

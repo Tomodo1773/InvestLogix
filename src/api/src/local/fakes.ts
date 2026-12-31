@@ -10,8 +10,11 @@ import { roundHalfEven } from "../utils/number.ts"
 export const DELISTED_CODE = "9999"
 export const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
 const USDJPY = "150.0"
-const CHANGE_REASONS =
-  "===市場概況===\n代替の市場概況。\n===上昇解説===\n代替の上昇解説。\n===下落解説===\n代替の下落解説。"
+const CHANGE_REASONS = JSON.stringify({
+  market_overview: "代替の市場概況。",
+  top_commentary: "代替の上昇解説。",
+  bottom_commentary: "代替の下落解説。",
+})
 
 type Handler = (path: string, query: URLSearchParams, body: Record<string, unknown> | null) => unknown
 

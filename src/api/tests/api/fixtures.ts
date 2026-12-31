@@ -72,9 +72,12 @@ const tiingoBars = (close: number) =>
 /** Slackへ送った要求（conversations.open / chat.postMessage） */
 type SlackCall = { method: string; body: Record<string, unknown> }
 
-// 週次レポートの変動理由（change-reason.ts のマーカー区切り）
-const CHANGE_REASONS =
-  "===市場概況===\n代替の市場概況\n===上昇解説===\n代替の上昇解説\n===下落解説===\n代替の下落解説"
+// 週次レポートの変動理由（change-reason.ts の構造化JSON）
+const CHANGE_REASONS = JSON.stringify({
+  market_overview: "代替の市場概況",
+  top_commentary: "代替の上昇解説",
+  bottom_commentary: "代替の下落解説",
+})
 
 /** テストから書き換える外部APIの応答と、呼び出しの記録 */
 export const external = {

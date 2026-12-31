@@ -15,8 +15,8 @@ function makePerf(symbol: string, name: string, change_rate: number): StockWeekl
   return { symbol, name, latest_price: 100.0, old_price: 100.0, change_rate }
 }
 
-const makeMarkerText = (market: string, top: string, bottom: string) =>
-  `===市場概況===\n${market}\n\n===上昇解説===\n${top}\n\n===下落解説===\n${bottom}\n`
+const makeSectionsJson = (market: string, top: string, bottom: string) =>
+  JSON.stringify({ market_overview: market, top_commentary: top, bottom_commentary: bottom })
 
 beforeEach(() => {
   config.GEMINI_API_KEY = "test-key"
@@ -49,8 +49,8 @@ describe("stripCitations", () => {
 })
 
 describe("parseSections", () => {
-  it("3セクションに分解する", () => {
-    expect(parseSections(makeMarkerText("地合いの解説", "上昇の解説", "下落の解説"))).toEqual({
+  it("JSON応答を3セクションに整形する", () => {
+    expect(parseSections(makeSectionsJson("地合いの解説", "上昇の解説", "下落の解説"))).toEqual({
       market_overview: "地合いの解説",
       top_commentary: "上昇の解説",
       bottom_commentary: "下落の解説",
@@ -59,12 +59,13 @@ describe("parseSections", () => {
     })
   })
 
-  it("マーカーが欠けていれば null", () => {
-    expect(parseSections("===市場概況===\n本文\n===上昇解説===\n上昇")).toBeNull()
+  it("不正なJSONやフィールド欠損なら null", () => {
+    expect(parseSections("not json")).toBeNull()
+    expect(parseSections(JSON.stringify({ market_overview: "本文", top_commentary: "上昇" }))).toBeNull()
   })
 
   it("空のセクションがあれば null", () => {
-    expect(parseSections(makeMarkerText("", "上昇", "下落"))).toBeNull()
+    expect(parseSections(makeSectionsJson("", "上昇", "下落"))).toBeNull()
   })
 })
 
@@ -98,13 +99,15 @@ describe("extractGrounding", () => {
 })
 
 describe("formatPerformersForPrompt", () => {
-  it("銘柄名・コード・騰落率を含む", () => {
+  it("基準日・銘柄名・コード・騰落率を含む", () => {
     const result = formatPerformersForPrompt(
       [makePerf("7203", "トヨタ自動車", 8.42)],
-      [makePerf("NVDA", "NVIDIA", -5.12)]
+      [makePerf("NVDA", "NVIDIA", -5.12)],
+      "2026-12-31"
     )
 
     for (const expected of [
+      "基準日: 2026-12-31",
       "トヨタ自動車",
       "7203",
       "+8.42%",
@@ -127,7 +130,7 @@ describe("generateChangeReasons", () => {
     mockGeminiGenerateContent(
       200,
       geminiResponse(
-        makeMarkerText(
+        makeSectionsJson(
           "今週は地合い改善。",
           "トヨタは好決算で買われた。",
           "任天堂はガイダンス下方修正で売られた。"
@@ -169,7 +172,7 @@ describe("generateChangeReasons", () => {
     mockGeminiGenerateContent(429, { error: { message: "Rate limit" } })
     mockGeminiGenerateContent(
       200,
-      geminiResponse(makeMarkerText("地合い回復。", "トヨタ上昇。", "任天堂下落。"), {
+      geminiResponse(makeSectionsJson("地合い回復。", "トヨタ上昇。", "任天堂下落。"), {
         groundingMetadata: {
           webSearchQueries: ["トヨタ 決算"],
         },
@@ -186,7 +189,7 @@ describe("generateChangeReasons", () => {
   })
 
   it("検索根拠が空なら解説を採用せず null", async () => {
-    mockGeminiGenerateContent(200, geminiResponse(makeMarkerText("地合い。", "上昇。", "下落。")))
+    mockGeminiGenerateContent(200, geminiResponse(makeSectionsJson("地合い。", "上昇。", "下落。")))
 
     expect(await generateChangeReasons(top, bottom)).toBeNull()
   })
@@ -194,7 +197,7 @@ describe("generateChangeReasons", () => {
   it("通常終了以外の finishReason なら null", async () => {
     mockGeminiGenerateContent(
       200,
-      geminiResponse(makeMarkerText("地合い。", "上昇。", "下落途中"), {
+      geminiResponse(makeSectionsJson("地合い。", "上昇。", "下落途中"), {
         finishReason: "MAX_TOKENS",
         groundingMetadata: { webSearchQueries: ["トヨタ 決算"] },
       })

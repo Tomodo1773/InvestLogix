@@ -22,14 +22,12 @@ locals {
 
   # Service / Jobs 共通の Secret Manager シークレット名。
   # Service と Jobs で参照するシークレットは部分的に違うので、それぞれ定数化する。
-  # OPENAI_API_KEY は Gemini 移行後のデプロイ完了まで一時併存させ、稼働確認後に削除する。
   service_secrets = [
     "JQUANTS_API_KEY",
     "ALPHAVANTAGE_API_KEY",
     "TIINGO_API_KEY",
     "SLACK_BOT_TOKEN",
     "GEMINI_API_KEY",
-    "OPENAI_API_KEY",
   ]
 
   # MCPは参照系ツールだけを提供する。get_price_historyが株価を外部APIから取得するため、
@@ -45,7 +43,6 @@ locals {
     "ALPHAVANTAGE_API_KEY",
     "TIINGO_API_KEY",
     "GEMINI_API_KEY",
-    "OPENAI_API_KEY",
   ]
 
   all_secrets = setunion(local.service_secrets, local.mcp_secrets, local.jobs_secrets, local.db_password_secrets)

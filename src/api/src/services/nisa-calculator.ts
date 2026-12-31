@@ -125,7 +125,7 @@ export function computeNisaSummaries(
 ): NisaSummaryRow[] {
   const accountById = new Map(accountList.map((a) => [a.account_id, a]))
   const totals = new Map(accountList.map((a) => [a.account_id, createAccumulator()]))
-  const pools = new Map<string, CostPool>()
+  const pools = new Map<string, CostPool & { lastBuyEffectiveYear: number }>()
 
   // 順序は約定日時で揃え、受渡日未指定との混在による買付・売却の逆転を防ぐ
   const ordered = nisaTransactions
@@ -163,12 +163,13 @@ export function computeNisaSummaries(
     const poolKey = `${tx.account_id}:${tx.symbol}:${tx.account_type}`
     let pool = pools.get(poolKey)
     if (!pool) {
-      pool = { quantity: 0, total_cost: 0 }
+      pool = { quantity: 0, total_cost: 0, lastBuyEffectiveYear: 0 }
       pools.set(poolKey, pool)
     }
 
     if (tx.transaction_type === "buy") {
       const amount = applyBuyToPool(pool, quantity, price)
+      pool.lastBuyEffectiveYear = Math.max(pool.lastBuyEffectiveYear, effectiveYear)
       total.lifetime_used += amount
       if (isGrowth) total.lifetime_growth_used += amount
       if (effectiveYear === year) {
@@ -184,7 +185,14 @@ export function computeNisaSummaries(
         `売却数量が買付数量を上回る新NISA取引があります（${tx.symbol}）。簿価計算に不整合の可能性があります`
       )
     }
-    if (effectiveYear < year) {
+    let releaseYear = effectiveYear
+    if (effectiveYear < pool.lastBuyEffectiveYear) {
+      total.warnings.add(
+        `受渡日が未設定または買付より前の売却取引があります（${tx.symbol}）。枠復活年を買付の受渡年基準で扱いました`
+      )
+      releaseYear = pool.lastBuyEffectiveYear
+    }
+    if (releaseYear < year) {
       total.lifetime_used -= releasedCost
       if (isGrowth) total.lifetime_growth_used -= releasedCost
     } else {

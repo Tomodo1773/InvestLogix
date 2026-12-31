@@ -29,7 +29,10 @@ interface AssetChartProps {
 export function formatAssetAxisValue(value: number): string {
   const abs = Math.abs(value)
   if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
-  if (abs >= 10_000) return `${Math.round(value / 10_000)}万`
+  if (abs >= 10_000) {
+    const man = value / 10_000
+    return `${Number.isInteger(man) ? man : man.toFixed(1)}万`
+  }
   return `${Math.round(value).toLocaleString()}`
 }
 

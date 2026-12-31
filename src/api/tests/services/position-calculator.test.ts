@@ -1,7 +1,12 @@
 /** 時系列ポジション計算エンジン（position-calculator）のユニットテスト */
 import { describe, expect, it } from "vitest"
 import { InsufficientHoldingQuantityError } from "../../src/services/errors.ts"
-import { replaySymbolTransactions, type TransactionLike } from "../../src/services/position-calculator.ts"
+import {
+  applySellToPool,
+  QUANTITY_EPSILON,
+  replaySymbolTransactions,
+  type TransactionLike,
+} from "../../src/services/position-calculator.ts"
 
 // 金額・数量は小数点以下9桁まで一致を求める（toBeCloseTo の既定は2桁で、数量の誤差を見逃す）
 const DIGITS = 9
@@ -132,5 +137,14 @@ describe("replaySymbolTransactions", () => {
     expect(result.realized_pl_by_tx_id.get(1)).toBeCloseTo(20000.0, DIGITS)
     expect(result.total.quantity).toBe(0)
     expect(result.total.total_cost).toBe(0)
+  })
+
+  it("applySellToPoolは数量がちょうどEPSILON以下のときも残高を0にリセットすること", () => {
+    const pool = { quantity: QUANTITY_EPSILON, total_cost: 1 }
+
+    const result = applySellToPool(pool, QUANTITY_EPSILON)
+
+    expect(result.exceeded).toBe(false)
+    expect(pool).toEqual({ quantity: 0, total_cost: 0 })
   })
 })

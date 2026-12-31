@@ -2,7 +2,7 @@
 import { eq, sql } from "drizzle-orm"
 import { afterAll, beforeEach, describe, expect, it } from "vitest"
 import { withUserTransaction } from "../../src/db/index.ts"
-import { accounts, portfolioHistory, priceHistory } from "../../src/db/schema.ts"
+import { accounts, portfolioHistory, priceHistory, transactions } from "../../src/db/schema.ts"
 import { createUser } from "../../src/services/user-service.ts"
 import { calculateWeeklyPerformance, getTopBottomPerformers } from "../../src/services/weekly-performance.ts"
 import type { StockWeeklyPerformance } from "../../src/types.ts"
@@ -395,5 +395,27 @@ describe("POST /api/v1/portfolio/update-and-notify", () => {
     expect(await body(res)).toMatchObject({ notification_sent: true })
     const [, post] = external.calls.slack
     expect(JSON.stringify(post.body.blocks)).toContain("AI解説を取得できませんでした")
+  })
+
+  it("数量不整合の銘柄があっても履歴保存と通知全体は止めないこと", async () => {
+    const { user, accountId } = await setupPortfolio()
+    // 直接DBへ不正な売却を混入させ、updateAllHoldingsPl のスキップ後の createPortfolioHistory を検証する
+    await owner.db.insert(transactions).values({
+      user_id: user.user_id,
+      account_id: accountId,
+      symbol: "8058",
+      transaction_type: "sell",
+      quantity: 999,
+      price: 3000,
+      account_type: "特定",
+      fee: 0,
+      tax: 0,
+      transaction_date: "2024-06-01T00:00:00+09:00",
+    })
+
+    const res = await call("POST", "/api/v1/portfolio/update-and-notify")
+
+    expect(res.status).toBe(200)
+    expect((await body(res)).failed_symbols).toContain("8058")
   })
 })

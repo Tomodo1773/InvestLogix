@@ -73,16 +73,19 @@ export function applySellToPool(
   pool: CostPool,
   quantity: number
 ): { averageCost: number; soldQuantity: number; releasedCost: number; exceeded: boolean } {
-  const exceeded = pool.quantity + QUANTITY_EPSILON < quantity
   if (pool.quantity <= QUANTITY_EPSILON) {
-    return { averageCost: 0, soldQuantity: 0, releasedCost: 0, exceeded: true }
+    const exceeded = quantity > QUANTITY_EPSILON
+    pool.quantity = 0
+    pool.total_cost = 0
+    return { averageCost: 0, soldQuantity: 0, releasedCost: 0, exceeded }
   }
+  const exceeded = pool.quantity + QUANTITY_EPSILON < quantity
   const averageCost = pool.total_cost / pool.quantity
   const soldQuantity = Math.min(quantity, pool.quantity)
   const releasedCost = averageCost * soldQuantity
   pool.quantity -= soldQuantity
   pool.total_cost -= releasedCost
-  if (Math.abs(pool.quantity) < QUANTITY_EPSILON) {
+  if (Math.abs(pool.quantity) <= QUANTITY_EPSILON) {
     pool.quantity = 0
     pool.total_cost = 0
   }

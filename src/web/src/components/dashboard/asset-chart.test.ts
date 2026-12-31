@@ -108,9 +108,11 @@ describe("filterDataByTimeFrame", () => {
 })
 
 describe("formatAssetAxisValue", () => {
-  it("金額の大きさに応じてM・万・円でフォーマットする", () => {
+  it("金額の大きさに応じてM・万・円で対称にフォーマットする", () => {
     expect(formatAssetAxisValue(2_500_000)).toBe("2.5M")
     expect(formatAssetAxisValue(150_000)).toBe("15万")
+    expect(formatAssetAxisValue(15_000)).toBe("1.5万")
+    expect(formatAssetAxisValue(-15_000)).toBe("-1.5万")
     expect(formatAssetAxisValue(5_000)).toBe("5,000")
   })
 })

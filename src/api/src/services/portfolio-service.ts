@@ -6,6 +6,7 @@ import { logger } from "../logger.ts"
 import { nowJst } from "../utils/datetime.ts"
 import { ensureAccountExists, listAccounts } from "./account-service.ts"
 import { generateChangeReasons } from "./change-reason.ts"
+import { InsufficientHoldingQuantityError } from "./errors.ts"
 import { dividendAfterTax, listHoldings, prefetchQuotes, updateAllHoldingsPl } from "./holding-service.ts"
 import {
   type AccountWeeklySummary,
@@ -161,7 +162,19 @@ export async function createPortfolioHistory(tx: Tx, userId: number) {
     accountList.map((a) => [a.account_id, { cost: 0, marketValue: 0, realizedPl: 0 }])
   )
   for (const [symbol, symbolTxs] of txsBySymbol) {
-    const replay = replaySymbolTransactions(symbolTxs, symbol)
+    let replay: ReturnType<typeof replaySymbolTransactions>
+    try {
+      replay = replaySymbolTransactions(symbolTxs, symbol)
+    } catch (error) {
+      if (!(error instanceof InsufficientHoldingQuantityError)) throw error
+      logger.error("保有数量不整合のため口座別履歴集計から除外します", {
+        action: "create",
+        user_id: userId,
+        symbol,
+        error: error.message,
+      })
+      continue
+    }
     const currentPrice = priceBySymbol.get(symbol) ?? 0
     for (const [accountId, pos] of replay.by_account) {
       const acc = totalsByAccount.get(accountId)

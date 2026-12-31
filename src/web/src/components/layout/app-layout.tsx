@@ -28,15 +28,14 @@ export function AppLayout({ children }: AppLayoutProps) {
                 <p className="text-xs text-muted-foreground">Portfolio Manager</p>
               </div>
             </div>
-            <div className="order-3 w-full md:order-none md:w-auto">
-              <AccountSwitcher />
-            </div>
+            <AccountSwitcher className="hidden md:flex" />
             <div className="flex items-center gap-2 md:ml-auto md:gap-3">
               {user && <span className="text-sm text-muted-foreground">{user.username}</span>}
               <Button variant="ghost" size="icon" onClick={accessLogout} aria-label="ログアウト">
                 <LogOut className="h-4 w-4" />
               </Button>
             </div>
+            <AccountSwitcher className="flex w-full md:hidden" />
           </div>
         </header>
         <main className="flex-1 overflow-auto bg-muted/40">{children}</main>

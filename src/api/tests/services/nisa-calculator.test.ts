@@ -213,6 +213,42 @@ describe("computeNisaSummaries", () => {
     expect(y2026.warnings).toHaveLength(1)
   })
 
+  it("12月買付（翌年1月受渡）の後に12月売却（受渡日未設定）があっても翌年に誤って枠復活せず警告すること", () => {
+    const txs = [
+      nisaTx({
+        transaction_id: 1,
+        transaction_type: "buy",
+        account_type: "NISA(成長投資枠)",
+        symbol: "8058",
+        quantity: 100,
+        price: 1000,
+        transaction_date: "2026-12-28T00:00:00+09:00",
+        effective_date: "2027-01-04",
+      }),
+      nisaTx({
+        transaction_id: 2,
+        transaction_type: "sell",
+        account_type: "NISA(成長投資枠)",
+        symbol: "8058",
+        quantity: 100,
+        price: 1200,
+        transaction_date: "2026-12-29T00:00:00+09:00",
+        effective_date: "2026-12-29",
+      }),
+    ]
+
+    const [y2027] = computeNisaSummaries([ADULT], txs, 2027)
+    expect(y2027).toMatchObject({
+      growth_used: 100_000,
+      lifetime_used: 100_000,
+      lifetime_pending_release: 100_000,
+    })
+    expect(y2027.warnings).toHaveLength(1)
+
+    const [y2028] = computeNisaSummaries([ADULT], txs, 2028)
+    expect(y2028).toMatchObject({ lifetime_used: 0, lifetime_pending_release: 0 })
+  })
+
   it("生涯上限到達後に当年全売却しても当年枠は復活せず、翌年に年間上限の範囲で買い付けできること", () => {
     const txs = [
       nisaTx({

@@ -39,20 +39,16 @@ function LifetimeGauge({
 
 function availableToBuy(item: AccountNisaSummary) {
   const lifetimeRemaining = Math.max(0, item.lifetime_limit - item.lifetime_used)
-  const annualRemaining = Math.max(
-    0,
-    item.growth_limit + item.accumulation_limit - (item.growth_used + item.accumulation_used)
-  )
-  const totalBuyable = Math.min(annualRemaining, lifetimeRemaining)
-  if (item.growth_limit <= 0) {
-    return { totalBuyable, growthBuyable: 0 }
+  const growthAnnualRemaining = Math.max(0, item.growth_limit - item.growth_used)
+  const accumulationAnnualRemaining = Math.max(0, item.accumulation_limit - item.accumulation_used)
+  const growthCap =
+    item.growth_limit > 0
+      ? Math.min(growthAnnualRemaining, Math.max(0, item.lifetime_growth_limit - item.lifetime_growth_used))
+      : 0
+  return {
+    totalBuyable: Math.min(growthCap + accumulationAnnualRemaining, lifetimeRemaining),
+    growthBuyable: Math.min(growthCap, lifetimeRemaining),
   }
-  const growthBuyable = Math.min(
-    Math.max(0, item.growth_limit - item.growth_used),
-    Math.max(0, item.lifetime_growth_limit - item.lifetime_growth_used),
-    totalBuyable
-  )
-  return { totalBuyable, growthBuyable }
 }
 
 export function NisaLimitGauge({ summaries, selectedAccountId = null, isLoading }: NisaLimitGaugeProps) {

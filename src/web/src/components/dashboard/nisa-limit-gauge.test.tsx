@@ -123,6 +123,39 @@ describe("NisaLimitGauge", () => {
     ).toBeInTheDocument()
   })
 
+  it("生涯成長枠を使い切った場合はつみたて投資枠の年間残額だけを上限とし、年間超過が別枠を削らないこと", () => {
+    render(
+      <NisaLimitGauge
+        summaries={[
+          {
+            ...mockSummaries[0],
+            growth_used: 0,
+            accumulation_used: 0,
+            lifetime_used: 12_000_000,
+            lifetime_growth_used: 12_000_000,
+            lifetime_pending_release: 0,
+            lifetime_growth_pending_release: 0,
+          },
+          {
+            ...mockSummaries[0],
+            account_id: 9,
+            account_name: "超過テスト",
+            growth_used: 3_000_000,
+            accumulation_used: 0,
+            lifetime_used: 3_000_000,
+            lifetime_growth_used: 3_000_000,
+            lifetime_pending_release: 0,
+            lifetime_growth_pending_release: 0,
+          },
+        ]}
+        selectedAccountId={null}
+        isLoading={false}
+      />
+    )
+
+    expect(screen.getAllByText("買付可能目安: ¥1,200,000（うち成長枠 ¥0）")).toHaveLength(2)
+  })
+
   it("データが空配列の場合に空メッセージを表示すること", () => {
     render(<NisaLimitGauge summaries={[]} selectedAccountId={null} isLoading={false} />)
 

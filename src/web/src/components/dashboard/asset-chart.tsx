@@ -15,14 +15,25 @@ import {
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import type { PortfolioHistoryItem } from "@/lib/api/types"
-import { formatCurrency, formatPercent } from "@/lib/format"
+import { formatCurrency, formatPercent, getJstDateParts } from "@/lib/format"
 
 type TimeFrame = "daily" | "monthly" | "yearly"
 
 interface AssetChartProps {
   history: PortfolioHistoryItem[] | undefined
+  error?: unknown
   isLoading: boolean
-  showAllAccountsBadge?: boolean
+  isAccountFiltered?: boolean
+}
+
+export function formatAssetAxisValue(value: number): string {
+  const abs = Math.abs(value)
+  if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
+  if (abs >= 10_000) {
+    const man = value / 10_000
+    return `${Number.isInteger(man) ? man : man.toFixed(1)}万`
+  }
+  return `${Math.round(value).toLocaleString()}`
 }
 
 export function filterDataByTimeFrame(
@@ -38,15 +49,31 @@ export function filterDataByTimeFrame(
   const grouped = new Map<string, PortfolioHistoryItem>()
 
   for (const item of data) {
-    const date = new Date(item.date)
-    const key = timeFrame === "monthly" ? `${date.getFullYear()}-${date.getMonth()}` : `${date.getFullYear()}`
+    const parts = getJstDateParts(item.date)
+    if (!parts) continue
+    const key = timeFrame === "monthly" ? `${parts.year}-${parts.month}` : parts.year
     grouped.set(key, item)
   }
 
   return Array.from(grouped.values())
 }
 
-export function AssetChart({ history, isLoading, showAllAccountsBadge = false }: AssetChartProps) {
+function formatAxisDate(dateString: string, timeFrame: TimeFrame): string {
+  const parts = getJstDateParts(dateString)
+  if (!parts) return dateString
+  const shortYear = parts.year.slice(-2)
+  const month = Number(parts.month)
+  const day = Number(parts.day)
+  if (timeFrame === "yearly") return `${parts.year}年`
+  return timeFrame === "daily" ? `${shortYear}/${month}/${day}` : `${shortYear}/${month}`
+}
+
+function formatFullJstDate(dateString: string): string {
+  const parts = getJstDateParts(dateString)
+  return parts ? `${parts.year}/${parts.month}/${parts.day}` : dateString
+}
+
+export function AssetChart({ history, error, isLoading, isAccountFiltered = false }: AssetChartProps) {
   const [timeFrame, setTimeFrame] = useState<TimeFrame>("monthly")
 
   const filteredData = useMemo(() => {
@@ -57,11 +84,7 @@ export function AssetChart({ history, isLoading, showAllAccountsBadge = false }:
     return filteredData.map((item) => ({
       ...item,
       rawDate: item.date,
-      date: new Date(item.date).toLocaleDateString("ja-JP", {
-        year: "2-digit",
-        month: "short",
-        day: timeFrame === "daily" ? "numeric" : undefined,
-      }),
+      date: formatAxisDate(item.date, timeFrame),
     }))
   }, [filteredData, timeFrame])
 
@@ -78,6 +101,21 @@ export function AssetChart({ history, isLoading, showAllAccountsBadge = false }:
     )
   }
 
+  if (error) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Changes in Assets</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="flex h-80 items-center justify-center text-sm text-destructive">
+            資産推移の取得に失敗しました
+          </div>
+        </CardContent>
+      </Card>
+    )
+  }
+
   if (!chartData.length) {
     return (
       <Card>
@@ -85,21 +123,25 @@ export function AssetChart({ history, isLoading, showAllAccountsBadge = false }:
           <CardTitle>Changes in Assets</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="flex h-80 items-center justify-center text-muted-foreground">No data available</div>
+          <div className="flex h-80 items-center justify-center text-center text-sm text-muted-foreground">
+            {isAccountFiltered
+              ? "この口座の資産推移データはまだありません（記録開始前の可能性があります）"
+              : "No data available"}
+          </div>
         </CardContent>
       </Card>
     )
   }
 
+  const firstDate = history?.[0]?.date
+
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
-        <div className="flex items-center gap-2">
+      <CardHeader className="flex flex-row items-center justify-between gap-2">
+        <div className="space-y-0.5">
           <CardTitle>Changes in Assets</CardTitle>
-          {showAllAccountsBadge ? (
-            <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-              全口座合算
-            </span>
+          {isAccountFiltered && firstDate ? (
+            <p className="text-xs text-muted-foreground">記録開始日 {formatFullJstDate(firstDate)} 以降</p>
           ) : null}
         </div>
         <div className="flex gap-1">
@@ -121,12 +163,7 @@ export function AssetChart({ history, isLoading, showAllAccountsBadge = false }:
             <LineChart data={chartData} margin={{ top: 5, right: 10, left: 10, bottom: 5 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#E0E0E0" />
               <XAxis dataKey="date" tick={{ fontSize: 12 }} />
-              <YAxis
-                yAxisId="left"
-                width={60}
-                tick={{ fontSize: 12 }}
-                tickFormatter={(v) => `${(v / 1000000).toFixed(1)}M`}
-              />
+              <YAxis yAxisId="left" width={60} tick={{ fontSize: 12 }} tickFormatter={formatAssetAxisValue} />
               <YAxis
                 yAxisId="right"
                 orientation="right"
@@ -181,11 +218,7 @@ export function AssetChart({ history, isLoading, showAllAccountsBadge = false }:
             <BarChart data={chartData} margin={{ top: 5, right: 10, left: 10, bottom: 5 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#E0E0E0" />
               <XAxis dataKey="date" tick={{ fontSize: 12 }} />
-              <YAxis
-                width={60}
-                tick={{ fontSize: 12 }}
-                tickFormatter={(v) => `${(v / 1000000).toFixed(1)}M`}
-              />
+              <YAxis width={60} tick={{ fontSize: 12 }} tickFormatter={formatAssetAxisValue} />
               <YAxis yAxisId="right" orientation="right" width={50} tick={false} axisLine={false} />
               <Tooltip
                 formatter={(value) => {

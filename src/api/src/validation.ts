@@ -30,6 +30,7 @@ export const jstDateTime = z.string().transform((value, ctx) => {
 
 const DECIMAL = /^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/
 const INTEGER = /^[+-]?\d+$/
+const POSITIVE_INT_MAX = 2_147_483_647
 
 /**
  * 数値の入力。"100.0" のような数値の文字列も受け付ける
@@ -40,3 +41,9 @@ export const numeric = <Schema extends ZodType<number, number>>(schema: Schema) 
 
 /** クエリ・パス・フォームの整数。空文字を0にしないよう z.coerce は使わない */
 export const intText = z.string().regex(INTEGER, "整数で指定してください").transform(Number)
+
+/** DBの integer 列に入る正の整数ID */
+export const positiveIntId = z.number().int().min(1).max(POSITIVE_INT_MAX)
+
+/** クエリの口座ID（省略可） */
+export const accountIdQuery = z.object({ account_id: intText.pipe(positiveIntId).optional() })

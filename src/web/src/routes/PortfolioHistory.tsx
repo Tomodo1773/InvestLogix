@@ -4,9 +4,16 @@ import { PortfolioHistoryTable } from "@/components/portfolio-history/portfolio-
 import { Button } from "@/components/ui/button"
 import { getPortfolioHistory } from "@/lib/api/client"
 import { SWR_KEYS } from "@/lib/api/keys"
+import { useAccountStore } from "@/lib/stores/account-store"
 
 export default function PortfolioHistory() {
-  const { data: history, isLoading, mutate } = useSWR(SWR_KEYS.portfolioHistory, getPortfolioHistory)
+  const selectedAccountId = useAccountStore((state) => state.selectedAccountId)
+  const {
+    data: history,
+    error,
+    isLoading,
+    mutate,
+  } = useSWR(SWR_KEYS.portfolioHistory(selectedAccountId), () => getPortfolioHistory(selectedAccountId))
 
   const handleRefresh = () => {
     mutate()
@@ -21,7 +28,15 @@ export default function PortfolioHistory() {
           Refresh
         </Button>
       </div>
-      <PortfolioHistoryTable history={history} isLoading={isLoading} />
+      {error ? (
+        <p className="text-sm text-destructive">資産推移の取得に失敗しました</p>
+      ) : selectedAccountId !== null && !isLoading && history?.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          この口座の資産推移データはまだありません（記録開始前の可能性があります）
+        </p>
+      ) : (
+        <PortfolioHistoryTable history={history} isLoading={isLoading} />
+      )}
     </div>
   )
 }

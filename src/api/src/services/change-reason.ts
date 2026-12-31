@@ -27,12 +27,12 @@ const CHANGE_REASON_SCHEMA = z.object({
   top_commentary: z
     .string()
     .describe(
-      "上昇トップ銘柄の具体的な材料（決算、格上げ、M&A、需給等）。同テーマ・セクターは束ねて描く。450文字以内の散文。"
+      "騰落率上位銘柄の具体的な材料（決算、格上げ、M&A、需給等）。同テーマ・セクターは束ねて描く。450文字以内の散文。"
     ),
   bottom_commentary: z
     .string()
     .describe(
-      "下落ワースト銘柄の主因と、可能ならテーマローテーション等の解釈の補助線。同テーマは束ねて描く。450文字以内の散文。"
+      "騰落率下位銘柄の主因と、可能ならテーマローテーション等の解釈の補助線。同テーマは束ねて描く。450文字以内の散文。"
     ),
 })
 
@@ -88,8 +88,8 @@ export function formatPerformersForPrompt(
     `${i + 1}. ${p.name}（${p.symbol}）: ${p.change_rate >= 0 ? "+" : ""}${p.change_rate.toFixed(2)}%`
   return (
     `<context>\n基準日: ${baseDate}\n対象期間: 基準日までの直近1週間（過去5営業日）\n</context>\n\n` +
-    `<ranking>\n【上昇トップ】\n${top.map(line).join("\n")}\n\n` +
-    `【下落ワースト】\n${bottom.map(line).join("\n")}\n</ranking>`
+    `<ranking>\n【騰落率上位】\n${top.map(line).join("\n")}\n\n` +
+    `【騰落率下位】\n${bottom.map(line).join("\n")}\n</ranking>`
   )
 }
 

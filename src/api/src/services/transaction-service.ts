@@ -162,12 +162,13 @@ function groupPurchases<Row extends { account_type: AccountType; total: number }
 }
 
 /** 年ごと（JST）・預り区分ごとの買付額 */
-export async function getYearlySummary(tx: Executor, userId: number) {
+export async function getYearlySummary(tx: Executor, userId: number, accountId?: number) {
+  if (accountId !== undefined) await ensureAccountExists(tx, userId, accountId)
   const { year } = jstYearMonth(transactions.transaction_date)
   const rows = await tx
     .select({ year, account_type: transactions.account_type, total: purchaseAmount })
     .from(transactions)
-    .where(isBuyBy(userId))
+    .where(and(isBuyBy(userId), accountId === undefined ? undefined : eq(transactions.account_id, accountId)))
     .groupBy((f) => [f.year, f.account_type])
     .orderBy((f) => [f.year])
 

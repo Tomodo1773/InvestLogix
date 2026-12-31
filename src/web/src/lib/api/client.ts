@@ -50,9 +50,11 @@ export const getAccountsNisaSummary = (year?: number) =>
 export const getPortfolioSummary = (accountId?: number | null) =>
   call(api.portfolio.summary.$get({ query: accountQuery(accountId) }))
 
-export const getPortfolioHistory = () => call(api.portfolio.history.$get())
+export const getPortfolioHistory = (accountId?: number | null) =>
+  call(api.portfolio.history.$get({ query: accountQuery(accountId) }))
 
-export const getWeeklyPerformance = () => call(api.portfolio["weekly-performance"].$get())
+export const getWeeklyPerformance = (accountId?: number | null) =>
+  call(api.portfolio["weekly-performance"].$get({ query: accountQuery(accountId) }))
 
 export const getHoldings = (accountId?: number | null) =>
   call(api.holdings.$get({ query: accountQuery(accountId) }))

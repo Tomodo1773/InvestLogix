@@ -41,6 +41,57 @@ export type PositionReplayResult = {
 
 type AccountState = { quantity: number; total_cost: number; realized_pl: number }
 
+/** 移動平均で数量と簿価原価を持つ最小のプール（ポジション計算とNISA枠計算で共用） */
+export type CostPool = { quantity: number; total_cost: number }
+
+/** 株式分割の調整値があれば優先した数量・単価 */
+export function effectiveQuantityAndPrice(tx: {
+  quantity: number
+  price: number
+  adjusted_quantity: number | null
+  adjusted_price: number | null
+}) {
+  return {
+    quantity: tx.adjusted_quantity ?? tx.quantity,
+    price: tx.adjusted_price ?? tx.price,
+  }
+}
+
+/** 買付をプールへ加算し、取得金額を返す */
+export function applyBuyToPool(pool: CostPool, quantity: number, price: number): number {
+  const amount = quantity * price
+  pool.quantity += quantity
+  pool.total_cost += amount
+  return amount
+}
+
+/**
+ * 売却を移動平均でプールから減算し、売却された簿価原価を返す
+ * - 呼び出し元が数量不足を例外にする場合は、事前に quantity と pool.quantity を比べる
+ */
+export function applySellToPool(
+  pool: CostPool,
+  quantity: number
+): { averageCost: number; soldQuantity: number; releasedCost: number; exceeded: boolean } {
+  if (pool.quantity <= QUANTITY_EPSILON) {
+    const exceeded = quantity > QUANTITY_EPSILON
+    pool.quantity = 0
+    pool.total_cost = 0
+    return { averageCost: 0, soldQuantity: 0, releasedCost: 0, exceeded }
+  }
+  const exceeded = pool.quantity + QUANTITY_EPSILON < quantity
+  const averageCost = pool.total_cost / pool.quantity
+  const soldQuantity = Math.min(quantity, pool.quantity)
+  const releasedCost = averageCost * soldQuantity
+  pool.quantity -= soldQuantity
+  pool.total_cost -= releasedCost
+  if (Math.abs(pool.quantity) <= QUANTITY_EPSILON) {
+    pool.quantity = 0
+    pool.total_cost = 0
+  }
+  return { averageCost, soldQuantity, releasedCost, exceeded }
+}
+
 function toTotals(states: AccountState[]): PositionTotals {
   let quantity = states.reduce((sum, s) => sum + s.quantity, 0)
   let total_cost = states.reduce((sum, s) => sum + s.total_cost, 0)
@@ -74,8 +125,7 @@ export function replaySymbolTransactions(
   const realizedPlByTxId = new Map<number, number>()
 
   for (const tx of sorted) {
-    const qty = tx.adjusted_quantity ?? tx.quantity
-    const price = tx.adjusted_price ?? tx.price
+    const { quantity: qty, price } = effectiveQuantityAndPrice(tx)
     let state = states.get(tx.account_id)
     if (!state) {
       state = { quantity: 0, total_cost: 0, realized_pl: 0 }
@@ -83,8 +133,7 @@ export function replaySymbolTransactions(
     }
 
     if (tx.transaction_type === "buy") {
-      state.quantity += qty
-      state.total_cost += qty * price
+      applyBuyToPool(state, qty, price)
       realizedPlByTxId.set(tx.transaction_id, 0)
       continue
     }
@@ -95,15 +144,9 @@ export function replaySymbolTransactions(
           `account_id=${tx.account_id} available=${state.quantity} requested=${qty}`
       )
     }
-    const averageCost = state.quantity > 0 ? state.total_cost / state.quantity : 0
+    const { averageCost } = applySellToPool(state, qty)
     const realizedPl = (price - averageCost) * qty
-    state.quantity -= qty
-    state.total_cost -= averageCost * qty
     state.realized_pl += realizedPl
-    if (Math.abs(state.quantity) < QUANTITY_EPSILON) {
-      state.quantity = 0
-      state.total_cost = 0
-    }
     realizedPlByTxId.set(tx.transaction_id, realizedPl)
   }
 

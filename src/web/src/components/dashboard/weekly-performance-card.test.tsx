@@ -23,7 +23,7 @@ describe("WeeklyPerformanceCard", () => {
       <WeeklyPerformanceCard performers={mockTopPerformers} direction="top" isLoading={false} />
     )
 
-    expect(screen.getByText("今週の値上がりトップ5")).toBeInTheDocument()
+    expect(screen.getByText("今週の騰落率上位5")).toBeInTheDocument()
     expect(screen.getByText("トヨタ自動車")).toBeInTheDocument()
     expect(screen.getByText("7203")).toBeInTheDocument()
     expect(screen.getByText("+10.0%")).toBeInTheDocument()
@@ -46,7 +46,7 @@ describe("WeeklyPerformanceCard", () => {
       <WeeklyPerformanceCard performers={mockBottomPerformers} direction="bottom" isLoading={false} />
     )
 
-    expect(screen.getByText("今週の値下がりトップ5")).toBeInTheDocument()
+    expect(screen.getByText("今週の騰落率下位5")).toBeInTheDocument()
     expect(screen.getByText("任天堂")).toBeInTheDocument()
     expect(screen.getByText("-7.1%")).toBeInTheDocument()
   })

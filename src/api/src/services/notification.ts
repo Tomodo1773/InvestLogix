@@ -27,6 +27,14 @@ const HEADER_EMOJI_FLAT = ":bar_chart:"
 
 const REPORT_TITLE = "InvestLogix 週次レポート"
 
+/** 週次レポートに載せる口座別の集計値 */
+export type AccountWeeklySummary = {
+  account_name: string
+  total_market_value: number
+  total_pl: number
+  weekly_change: number | null
+}
+
 /** 週次レポートに載せるポートフォリオの集計値。previous_date は前週スナップショットの日時（JST ISO） */
 export type WeeklyPortfolioSummary = {
   total_cost: number
@@ -37,6 +45,7 @@ export type WeeklyPortfolioSummary = {
   total_dividend: number
   weekly_change?: number | null
   previous_date?: string | null
+  account_summaries?: AccountWeeklySummary[]
 }
 
 type Block = Record<string, unknown>
@@ -135,13 +144,23 @@ function periodText(previousDate: string | null | undefined): string {
   return `${jstDate(previousDate).replaceAll("-", "/")} → ${month}/${day}`
 }
 
-/** 週次レポートの主役である前週比を、サマリ表から独立した1行として強調する */
-function weeklyChangeBlock(weeklyChange: number): Block {
+const MAX_WEEKLY_GAP_DAYS = 10
+
+/** 前回の履歴が10日以内なら「前週比」、それより空いていれば「前回比」 */
+function comparisonLabel(previousDate: string | null | undefined): "前週比" | "前回比" {
+  if (!previousDate) return "前週比"
+  const todayMs = Date.parse(`${todayJst()}T00:00:00Z`)
+  const prevMs = Date.parse(`${jstDate(previousDate)}T00:00:00Z`)
+  return (todayMs - prevMs) / 86_400_000 > MAX_WEEKLY_GAP_DAYS ? "前回比" : "前週比"
+}
+
+/** 週次レポートの主役である前週比（または前回比）を、サマリ表から独立した1行として強調する */
+function weeklyChangeBlock(weeklyChange: number, label: "前週比" | "前回比"): Block {
   return {
     type: "section",
     text: {
       type: "mrkdwn",
-      text: `:${directionEmoji(weeklyChange)}: *前週比*  ${signedCurrency(weeklyChange)}`,
+      text: `:${directionEmoji(weeklyChange)}: *${label}*  ${signedCurrency(weeklyChange)}`,
     },
   }
 }
@@ -198,10 +217,32 @@ function rankingBlock(performers: StockWeeklyPerformance[]): Block {
 }
 
 /** モバイルのプッシュ通知に出る文言。開かずに結論が分かるよう前週比まで載せる */
-export function fallbackText(weeklyChange: number | null): string {
+export function fallbackText(weeklyChange: number | null, label: "前週比" | "前回比" = "前週比"): string {
   const title = `${headerEmoji(weeklyChange)} ${REPORT_TITLE}`
   if (weeklyChange === null) return title
-  return `${title} ｜ 前週比 ${signedCurrency(weeklyChange)}`
+  return `${title} ｜ ${label} ${signedCurrency(weeklyChange)}`
+}
+
+/** 口座別の時価総額・総損益・前週比（または前回比）の表 */
+function accountBreakdownTable(accounts: AccountWeeklySummary[], label: "前週比" | "前回比"): Block {
+  return {
+    type: "table",
+    column_settings: [
+      { align: "left", is_wrapped: true },
+      { align: "right" },
+      { align: "right" },
+      { align: "right" },
+    ],
+    rows: [
+      [textCell("口座"), textCell("時価総額"), textCell("総損益"), textCell(label)],
+      ...accounts.map((account) => [
+        textCell(account.account_name),
+        textCell(formatCurrency(account.total_market_value)),
+        textCell(signedCurrency(account.total_pl)),
+        textCell(account.weekly_change === null ? "-" : signedCurrency(account.weekly_change)),
+      ]),
+    ],
+  }
 }
 
 /** 週次レポートをSlack Block Kitのメッセージに変換する */
@@ -212,13 +253,18 @@ export function buildWeeklyReportBlocks(
   sections: ChangeReasonSections | null
 ): Block[] {
   const weeklyChange = data.weekly_change ?? null
+  const label = comparisonLabel(data.previous_date)
 
   const blocks: Block[] = [
     { type: "header", text: { type: "plain_text", text: `${headerEmoji(weeklyChange)} ${REPORT_TITLE}` } },
     { type: "context", elements: [{ type: "mrkdwn", text: periodText(data.previous_date) }] },
   ]
-  if (weeklyChange !== null) blocks.push(weeklyChangeBlock(weeklyChange))
-  blocks.push(summaryTable(data), { type: "divider" })
+  if (weeklyChange !== null) blocks.push(weeklyChangeBlock(weeklyChange, label))
+  blocks.push(summaryTable(data))
+  if (data.account_summaries?.length) {
+    blocks.push(sectionTitle("口座別内訳"), accountBreakdownTable(data.account_summaries, label))
+  }
+  blocks.push({ type: "divider" })
 
   if (sections) {
     blocks.push(sectionTitle("マーケット概況"), commentaryBlock(sections.market_overview))
@@ -228,10 +274,10 @@ export function buildWeeklyReportBlocks(
     blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: AI_UNAVAILABLE_NOTICE }] })
   }
 
-  blocks.push(sectionTitle("上昇トップ5"), rankingBlock(topPerformers))
+  blocks.push(sectionTitle("騰落率上位5"), rankingBlock(topPerformers))
   if (sections) blocks.push(commentaryBlock(sections.top_commentary))
 
-  blocks.push(sectionTitle("下落ワースト5"), rankingBlock(bottomPerformers))
+  blocks.push(sectionTitle("騰落率下位5"), rankingBlock(bottomPerformers))
   if (sections) {
     blocks.push(commentaryBlock(sections.bottom_commentary))
     const footer = groundingFooterBlock(sections)
@@ -309,7 +355,7 @@ export async function sendWeeklySummaryNotification(
 
     postResult = await callSlackApi(SLACK_POST_MESSAGE_URL, token, {
       channel: channelId,
-      text: fallbackText(data.weekly_change ?? null),
+      text: fallbackText(data.weekly_change ?? null, comparisonLabel(data.previous_date)),
       blocks: buildWeeklyReportBlocks(data, topPerformers, bottomPerformers, sections),
       unfurl_links: false,
       unfurl_media: false,

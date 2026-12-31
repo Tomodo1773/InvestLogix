@@ -114,8 +114,8 @@ describe("formatPerformersForPrompt", () => {
       "NVIDIA",
       "NVDA",
       "-5.12%",
-      "【上昇トップ】",
-      "【下落ワースト】",
+      "【騰落率上位】",
+      "【騰落率下位】",
     ]) {
       expect(result).toContain(expected)
     }

@@ -26,7 +26,6 @@ import { WeeklyPerformanceCard } from "./weekly-performance-card"
 export function Dashboard() {
   const [refreshCount, setRefreshCount] = useState(0)
   const selectedAccountId = useAccountStore((state) => state.selectedAccountId)
-  const currentYear = new Date().getFullYear()
 
   const {
     data: summary,
@@ -38,13 +37,14 @@ export function Dashboard() {
     data: nisaSummaries,
     isLoading: nisaLoading,
     mutate: mutateNisa,
-  } = useSWR(SWR_KEYS.accountsNisaSummary(currentYear), () => getAccountsNisaSummary(currentYear))
+  } = useSWR(SWR_KEYS.accountsNisaSummary(), () => getAccountsNisaSummary())
 
   const {
     data: history,
+    error: historyError,
     isLoading: historyLoading,
     mutate: mutateHistory,
-  } = useSWR(SWR_KEYS.portfolioHistory, getPortfolioHistory)
+  } = useSWR(SWR_KEYS.portfolioHistory(selectedAccountId), () => getPortfolioHistory(selectedAccountId))
 
   const {
     data: trades,
@@ -64,7 +64,7 @@ export function Dashboard() {
     data: weeklyPerformance,
     isLoading: weeklyPerformanceLoading,
     mutate: mutateWeeklyPerformance,
-  } = useSWR(SWR_KEYS.weeklyPerformance, getWeeklyPerformance)
+  } = useSWR(SWR_KEYS.weeklyPerformance(selectedAccountId), () => getWeeklyPerformance(selectedAccountId))
 
   const {
     data: holdings,
@@ -94,8 +94,6 @@ export function Dashboard() {
     setRefreshCount((c) => c + 1)
   }
 
-  const isAccountFiltered = selectedAccountId !== null
-
   return (
     <div className="mx-auto max-w-7xl space-y-6 p-4 md:p-6">
       <div className="flex items-center justify-between">
@@ -111,7 +109,12 @@ export function Dashboard() {
         selectedAccountId={selectedAccountId}
         isLoading={nisaLoading}
       />
-      <AssetChart history={history} isLoading={historyLoading} showAllAccountsBadge={isAccountFiltered} />
+      <AssetChart
+        history={history}
+        error={historyError}
+        isLoading={historyLoading}
+        isAccountFiltered={selectedAccountId !== null}
+      />
       <div className="hidden md:block">
         <SectorTreemap data={holdings} isLoading={holdingsLoading} weeklyChangeMap={weeklyChangeMap} />
       </div>
@@ -120,13 +123,11 @@ export function Dashboard() {
           performers={weeklyPerformance?.top_performers}
           direction="top"
           isLoading={weeklyPerformanceLoading}
-          showAllAccountsBadge={isAccountFiltered}
         />
         <WeeklyPerformanceCard
           performers={weeklyPerformance?.bottom_performers}
           direction="bottom"
           isLoading={weeklyPerformanceLoading}
-          showAllAccountsBadge={isAccountFiltered}
         />
       </div>
       <div className="grid gap-6 lg:grid-cols-2">

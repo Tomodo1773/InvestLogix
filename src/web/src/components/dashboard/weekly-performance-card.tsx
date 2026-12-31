@@ -8,17 +8,16 @@ interface WeeklyPerformanceCardProps {
   performers: StockWeeklyPerformance[] | undefined
   direction: "top" | "bottom"
   isLoading: boolean
-  showAllAccountsBadge?: boolean
 }
 
 const DIRECTION_META = {
   top: {
-    title: "今週の値上がりトップ5",
+    title: "今週の騰落率上位5",
     Icon: TrendingUp,
     iconColor: "text-success",
   },
   bottom: {
-    title: "今週の値下がりトップ5",
+    title: "今週の騰落率下位5",
     Icon: TrendingDown,
     iconColor: "text-destructive",
   },
@@ -45,12 +44,7 @@ function PerformerList({ performers }: { performers: StockWeeklyPerformance[] })
   )
 }
 
-export function WeeklyPerformanceCard({
-  performers,
-  direction,
-  isLoading,
-  showAllAccountsBadge = false,
-}: WeeklyPerformanceCardProps) {
+export function WeeklyPerformanceCard({ performers, direction, isLoading }: WeeklyPerformanceCardProps) {
   const meta = DIRECTION_META[direction]
 
   const renderBody = () => {
@@ -69,11 +63,6 @@ export function WeeklyPerformanceCard({
         <CardTitle className="flex items-center gap-2">
           <meta.Icon className={`h-5 w-5 ${meta.iconColor}`} />
           {meta.title}
-          {showAllAccountsBadge ? (
-            <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-              全口座合算
-            </span>
-          ) : null}
         </CardTitle>
       </CardHeader>
       <CardContent>{renderBody()}</CardContent>

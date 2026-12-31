@@ -89,7 +89,9 @@ export function StockSplitForm({ onCreated, onCancel }: StockSplitFormProps) {
                 onChange={(e) => setSplitDate(e.target.value)}
                 disabled={isSubmitting}
               />
-              <p className="text-sm text-muted-foreground">この日より前の取引が調整対象になります</p>
+              <p className="text-sm text-muted-foreground">
+                権利落ち日（分割後の株数・単価で取引される初日）。この日より前の取引が調整対象になります
+              </p>
             </div>
             <div className="space-y-2">
               <Label htmlFor="split-shares-before">分割前株数</Label>

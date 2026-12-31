@@ -24,7 +24,7 @@ const schema = z
     JQUANTS_API_KEY: z.string().default(""),
     ALPHAVANTAGE_API_KEY: z.string().default(""),
     TIINGO_API_KEY: z.string().default(""),
-    OPENAI_API_KEY: z.string().default(""),
+    GEMINI_API_KEY: z.string().default(""),
     SLACK_BOT_TOKEN: z.string().default(""),
   })
   .superRefine((c, ctx) => {

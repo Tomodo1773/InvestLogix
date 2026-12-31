@@ -1,6 +1,12 @@
 /** CSV共通ユーティリティのテスト */
 import { describe, expect, it } from "vitest"
-import { decodeCsvLines, getFundSymbol, isEmpty, toNumber } from "../../src/services/csv-utils.ts"
+import {
+  decodeCsvLines,
+  getFundCurrency,
+  getFundSymbol,
+  isEmpty,
+  toNumber,
+} from "../../src/services/csv-utils.ts"
 import { jstDate } from "../../src/utils/datetime.ts"
 
 describe("isEmpty", () => {
@@ -59,6 +65,18 @@ describe("getFundSymbol", () => {
     for (const variant of variants) {
       expect(getFundSymbol(variant), variant).toBe("JP90C000REE2")
     }
+  })
+})
+
+describe("getFundCurrency", () => {
+  it("代表的なファンドの通貨が正しく取れること", () => {
+    expect(getFundCurrency("JP90C000J569")).toBe("USD")
+    expect(getFundCurrency("JP90C000PZX1")).toBe("INR")
+    expect(getFundCurrency("JP90C000ENA9")).toBe("JPY")
+  })
+
+  it("未登録のシンボルは null", () => {
+    expect(getFundCurrency("JP90C000XXXX")).toBeNull()
   })
 })
 

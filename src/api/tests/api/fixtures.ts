@@ -7,10 +7,11 @@ import { afterEach, beforeEach } from "vitest"
 import app from "../../src/app.ts"
 import { config } from "../../src/config.ts"
 import { fetchUsdjpyDailyRates, fetchUsdjpyRate } from "../../src/services/alphavantage.ts"
+import { GEMINI_MODEL } from "../../src/services/change-reason.ts"
 import { createUser } from "../../src/services/user-service.ts"
 import { addDays, todayJst } from "../../src/utils/datetime.ts"
 import { authenticateAs, httpMock } from "../helpers.ts"
-import { openaiResponse } from "../services/openai.ts"
+import { geminiResponse } from "../services/gemini.ts"
 
 const JP_PRICE = 3000
 const US_PRICE = 240
@@ -83,7 +84,9 @@ export const external = {
   fxDaily: FX_DAILY as object,
   // 設定するとSlackがHTTP 200のまま ok:false とこのエラーを返す
   slackError: null as string | null,
-  calls: { overview: [] as string[], search: [] as string[], slack: [] as SlackCall[] },
+  // 設定するとGeminiがこのHTTPステータスでエラーを返す
+  geminiErrorStatus: null as number | null,
+  calls: { overview: [] as string[], search: [] as string[], slack: [] as SlackCall[], gemini: 0 },
 }
 
 const json = (data: unknown) => ({
@@ -138,10 +141,24 @@ export function useExternalApis() {
   route("https://developer.am.mufg.jp", "/fund_information_latest/", () =>
     json({ datasets: [{ fund_name: "テスト投資信託", nav: 10000 }] })
   )
-  // Web検索付きの呼び出しは週次レポートの変動理由、それ以外は銘柄の通貨判定
-  route("https://api.openai.com", "/v1/responses", (_, body) =>
-    json(openaiResponse(body.includes("web_search") ? CHANGE_REASONS : JSON.stringify({ currency: "USD" })))
-  )
+  route("https://generativelanguage.googleapis.com", `/v1/models/${GEMINI_MODEL}:generateContent`, () => {
+    external.calls.gemini += 1
+    if (external.geminiErrorStatus) {
+      return {
+        statusCode: external.geminiErrorStatus,
+        data: JSON.stringify({ error: { message: "Gemini API Error" } }),
+        responseOptions: { headers: { "content-type": "application/json" } },
+      }
+    }
+    return json(
+      geminiResponse(CHANGE_REASONS, {
+        groundingMetadata: {
+          webSearchQueries: ["日経平均 週間 動向"],
+          groundingChunks: [{ web: { title: "example.com", uri: "https://example.com/market" } }],
+        },
+      })
+    )
+  })
   route("https://slack.com", "/api/", (path, body) => {
     const call = { method: path.replace("/api/", ""), body: JSON.parse(body) }
     external.calls.slack.push(call)
@@ -156,13 +173,14 @@ export function useExternalApis() {
       usPrices: tiingoBars(US_PRICE),
       fxDaily: FX_DAILY,
       slackError: null,
-      calls: { overview: [], search: [], slack: [] },
+      geminiErrorStatus: null,
+      calls: { overview: [], search: [], slack: [], gemini: 0 },
     })
     Object.assign(config, {
       JQUANTS_API_KEY: "test",
       ALPHAVANTAGE_API_KEY: "test",
       TIINGO_API_KEY: "test",
-      OPENAI_API_KEY: "test",
+      GEMINI_API_KEY: "test",
       SLACK_BOT_TOKEN: "test",
     })
     fetchUsdjpyRate.clear()
@@ -173,7 +191,7 @@ export function useExternalApis() {
       JQUANTS_API_KEY: "",
       ALPHAVANTAGE_API_KEY: "",
       TIINGO_API_KEY: "",
-      OPENAI_API_KEY: "",
+      GEMINI_API_KEY: "",
       SLACK_BOT_TOKEN: "",
     })
     authenticateAs("")

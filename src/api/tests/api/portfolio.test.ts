@@ -264,18 +264,39 @@ describe("POST /api/v1/portfolio/update-and-notify", () => {
     const [open, post] = external.calls.slack
     expect(open).toEqual({ method: "conversations.open", body: { users: "U123" } })
     expect(post.method).toBe("chat.postMessage")
-    expect(post.body).toMatchObject({ channel: "D_U123", text: expect.stringContaining("前週比 +25,310円") })
+    expect(post.body).toMatchObject({
+      channel: "D_U123",
+      text: expect.stringContaining("前週比 +25,310円"),
+      unfurl_links: false,
+      unfurl_media: false,
+    })
     const blocks = JSON.stringify(post.body.blocks)
     expect(blocks).toContain("代替の市場概況")
+    expect(blocks).toContain("example.com")
     expect(blocks).toContain("685,000円")
   })
 
-  it("Slackの通知先が無ければ送らずに notification_sent を false にすること", async () => {
+  it("Slackの通知先が無ければAIもSlackも呼ばず notification_sent を false にすること", async () => {
     await setupPortfolio()
 
     const data = await body(await call("POST", "/api/v1/portfolio/update-and-notify"))
 
     expect(data.notification_sent).toBe(false)
+    expect(external.calls.gemini).toBe(0)
     expect(external.calls.slack).toEqual([])
+  })
+
+  it("Geminiが失敗しても解説なしのサマリをSlackへ送ること", async () => {
+    await setupPortfolio()
+    await call("PUT", "/api/v1/users/me/slack-user-id", { slack_user_id: "U123" })
+    await updatePrices()
+    external.geminiErrorStatus = 400
+
+    const res = await call("POST", "/api/v1/portfolio/update-and-notify")
+
+    expect(res.status).toBe(200)
+    expect(await body(res)).toMatchObject({ notification_sent: true })
+    const [, post] = external.calls.slack
+    expect(JSON.stringify(post.body.blocks)).toContain("AI解説を取得できませんでした")
   })
 })

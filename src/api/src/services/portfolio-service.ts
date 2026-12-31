@@ -7,7 +7,7 @@ import { nowJst } from "../utils/datetime.ts"
 import { listAccounts } from "./account-service.ts"
 import { generateChangeReasons } from "./change-reason.ts"
 import { dividendAfterTax, listHoldings, prefetchQuotes, updateAllHoldingsPl } from "./holding-service.ts"
-import { sendWeeklySummaryNotification } from "./notification.ts"
+import { canSendSlackNotification, sendWeeklySummaryNotification } from "./notification.ts"
 import { calculateWeeklyPerformance, getTopBottomPerformers } from "./weekly-performance.ts"
 
 type HistoryValues = Omit<
@@ -164,7 +164,9 @@ export async function updateAndNotify(userId: number) {
   })
 
   const { top, bottom } = prepared.performers
-  const sections = await generateChangeReasons(top, bottom)
+  const sections = canSendSlackNotification(prepared.slackUserId)
+    ? await generateChangeReasons(top, bottom)
+    : null
   const notificationSent = await sendWeeklySummaryNotification(
     prepared.slackUserId,
     userId,

@@ -37,7 +37,7 @@ AI がテストコードを実装するときに読む最小限のガイド。�
 ### 外部 API のモック
 
 - `tests/setup.ts` が undici の MockAgent を全体の通信先にし、本物へは出さない。代替応答を登録していない通信は、アプリが例外を握りつぶしても各テストの後で失敗にする
-- API のテストは `useExternalApis()` を呼ぶ。J-Quants / Tiingo / Alpha Vantage / 三菱UFJアセットマネジメント / OpenAI / Slack の代替応答を登録する
+- API のテストは `useExternalApis()` を呼ぶ。J-Quants / Tiingo / Alpha Vantage / 三菱UFJアセットマネジメント / Gemini / Slack の代替応答を登録する
 - 応答は `external`（株価・会社概要・Slackのエラーなど）を書き換えて変える。テストごとに初期値へ戻る。Slack への送信は `external.calls.slack` に残る
   - 日本株: 3000円、米国株: 240ドル、ドル円: 150円
 - 外部APIを足したら、`tests/api/fixtures.ts` と検証環境の `src/local/fakes.ts` の両方に代替応答を足す

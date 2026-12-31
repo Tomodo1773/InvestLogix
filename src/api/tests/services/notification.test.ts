@@ -38,6 +38,8 @@ const sections: ChangeReasonSections = {
   market_overview: "今週の地合いはこう。",
   top_commentary: "上げた理由はこう。",
   bottom_commentary: "下げた理由はこう。",
+  search_queries: [],
+  sources: [],
 }
 const topPerformers = [makePerf("7203", "トヨタ自動車", 5.2), makePerf("6758", "ソニーグループ", 3.81)]
 const bottomPerformers = [makePerf("9984", "ソフトバンクグループ", -4.12)]
@@ -137,4 +139,35 @@ it("ランキングが空なら、その旨のメッセージにすること", (
 it("通知の代替テキストに前週比を載せること", () => {
   expect(fallbackText(123_456)).toBe(`${HEADER_EMOJI_UP} InvestLogix 週次レポート ｜ 前週比 +123,456円`)
   expect(fallbackText(null)).toBe(":bar_chart: InvestLogix 週次レポート")
+})
+
+it("検索根拠があるときだけ末尾に小さいフッターを添えること", () => {
+  const withoutGrounding = buildWeeklyReportBlocks(portfolioData(), topPerformers, bottomPerformers, sections)
+  expect(blocksOfType(withoutGrounding, "context")).toHaveLength(1)
+
+  const withGrounding = buildWeeklyReportBlocks(portfolioData(), topPerformers, bottomPerformers, {
+    ...sections,
+    search_queries: ["トヨタ 決算"],
+    sources: [{ title: "nikkei.com", uri: "https://nikkei.com/article" }],
+  })
+  const contexts = blocksOfType(withGrounding, "context")
+  expect(contexts).toHaveLength(2)
+  const footerText: string = contexts[1].elements[0].text
+  expect(footerText).toContain(
+    "<https://www.google.com/search?q=%E3%83%88%E3%83%A8%E3%82%BF%20%E6%B1%BA%E7%AE%97|トヨタ 決算>"
+  )
+  expect(footerText).toContain("<https://nikkei.com/article|nikkei.com>")
+})
+
+it("長大な検索クエリやリダイレクトURLでもフッターがSlackの3,000文字上限を超えないこと", () => {
+  const longQuery = "日本株と米国株の週間騰落率ランキング変動要因分析".repeat(6)
+  const longUri = `https://vertexaisearch.cloud.google.com/grounding-api-redirect/${"a".repeat(600)}`
+  const blocks = buildWeeklyReportBlocks(portfolioData(), topPerformers, bottomPerformers, {
+    ...sections,
+    search_queries: Array.from({ length: 5 }, (_, i) => `${longQuery}${i}`),
+    sources: Array.from({ length: 6 }, (_, i) => ({ title: `site${i}.example.com`, uri: `${longUri}${i}` })),
+  })
+
+  const footerText: string = blocksOfType(blocks, "context")[1].elements[0].text
+  expect(footerText.length).toBeLessThanOrEqual(3000)
 })

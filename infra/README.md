@@ -132,6 +132,21 @@ unset VALUE
 
 `:latest` 参照なので Cloud Run / Jobs の再 apply は不要（次回実行から新値が使われる）。
 
+### 新規 Secret への段階移行（例: `OPENAI_API_KEY` → `GEMINI_API_KEY`）
+
+`secrets.tf` は既存シークレットを `data` 参照し、OpenTofu は `image` 変更を無視する（CD がイメージを更新する）。無停止で切り替える手順は次の通り:
+
+1. 先に Secret Manager へ新規シークレットを作成し、バージョンを登録する（未作成のまま `tofu apply` すると失敗する）:
+   ```bash
+   gcloud secrets create GEMINI_API_KEY --replication-policy=automatic
+   read -rs VALUE && echo
+   printf '%s' "$VALUE" | gcloud secrets versions add GEMINI_API_KEY --data-file=-
+   unset VALUE
+   ```
+2. `locals.tf` に新旧シークレットを併存させた状態で `tofu apply` する。
+3. 新コードをデプロイし、API・週次ジョブの両方で動作確認する。
+4. 旧シークレット（`OPENAI_API_KEY`）の参照を `locals.tf` から外し、再度 `tofu apply` する。
+
 ## DBの接続ロール
 
 API・MCP・ジョブは、RLSを迂回できない `investlogix_app` でつなぐ。マイグレーションは `postgres` で行う。理由は [ADR 0006](../docs/adr/0006-app-database-role.md)。

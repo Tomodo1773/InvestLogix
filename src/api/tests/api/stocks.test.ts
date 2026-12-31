@@ -1,5 +1,7 @@
 /** 銘柄マスターAPIのテスト（現行 test_stocks.py の移植） */
+import { eq } from "drizzle-orm"
 import { afterAll, beforeEach, describe, expect, it } from "vitest"
+import { stocks } from "../../src/db/schema.ts"
 import { ownerDatabase, resetDatabase } from "../helpers.ts"
 import {
   authUser,
@@ -68,7 +70,12 @@ describe("POST /api/v1/stocks", () => {
     const res = await call("POST", "/api/v1/stocks/", { symbol: "JP90C000J569" })
 
     expect(res.status).toBe(200)
-    expect(await body(res)).toMatchObject({ symbol: "JP90C000J569", market: "JPX", security_type: "FUND" })
+    expect(await body(res)).toMatchObject({
+      symbol: "JP90C000J569",
+      market: "JPX",
+      security_type: "FUND",
+      currency: "USD",
+    })
   })
 
   it("登録済みの銘柄は外部APIを呼ばずにそのまま返すこと", async () => {
@@ -130,6 +137,19 @@ describe("PUT /api/v1/stocks/:symbol", () => {
 
     expect(res.status).toBe(200)
     expect(await body(res)).toMatchObject({ symbol: "AAPL", name: "Apple Inc (Updated)" })
+  })
+
+  it("未登録の投資信託は新規登録時にJPYになり、更新時は既存の通貨を維持すること", async () => {
+    await authUser()
+    const created = await call("POST", "/api/v1/stocks/", { symbol: "JP90C000XXXX" })
+    expect(created.status).toBe(200)
+    expect(await body(created)).toMatchObject({ symbol: "JP90C000XXXX", currency: "JPY" })
+    await owner.db.update(stocks).set({ currency: "USD" }).where(eq(stocks.symbol, "JP90C000XXXX"))
+
+    const res = await call("PUT", "/api/v1/stocks/JP90C000XXXX")
+
+    expect(res.status).toBe(200)
+    expect(await body(res)).toMatchObject({ symbol: "JP90C000XXXX", currency: "USD" })
   })
 
   it("未登録の銘柄は404を返すこと", async () => {

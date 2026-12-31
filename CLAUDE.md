@@ -42,6 +42,7 @@
 - ジョブの追加・変更は `src/api/tests/integration/`、画面・Worker・APIのつなぎ目の変更は `src/web/e2e/` を検討する。既存のテストで確認できるなら増やさない
 - 外部APIを足すときは `src/api/src/local/fakes.ts`（検証環境）と `src/api/tests/api/fixtures.ts`（テスト）に代替応答を足す。未登録の通信は検査が失敗する
 - 既存データを書き換えるマイグレーションは、直前の版にデータを入れてから適用するテストを書く（例: `src/api/tests/db/migrate.test.ts`）
+- `.claude/skills/check-app/feature-map.md` に載っている機能の行き方や確かめ方を変えたら、同じPRでそのファイルも直す
 - 本番のコードにテスト用の分岐を作らない
 
 ### 手元で動かして確かめる

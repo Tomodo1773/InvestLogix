@@ -60,6 +60,21 @@ sfw pnpm verify                      # PR前の一括検証（リント・型・
 - 初回のブラウザテストの前に `src/web` で `sfw pnpm exec playwright install chromium --only-shell` を実行する。同梱のChromiumを使う環境では `CHROMIUM_PATH` で場所を渡す
 - 確認できない範囲は `docs/adr/0005-offline-verification.md` を参照
 
+### PRを出す前のAIによる確認
+
+`sfw pnpm verify` を通したあと、PRを出す前に、書いたAIの会話を引き継がない別のエージェントへ次を任せる。渡すのは元の依頼と差分の範囲だけにし、自分の説明や見立ては渡さない。起動できない環境では、新しいセッションで行う。
+
+| スキル | 対象 |
+|-------|------|
+| `lean-code-review` | コードを変えたPR。手元に無ければ、[repo-standards](https://github.com/Tomodo1773/repo-standards) の `skills/lean-code-review/SKILL.md` を読む |
+| `check-app` | 画面・API・MCP・ジョブの振る舞いが変わるPR |
+
+- 文書だけの変更と、依存の更新では行わない。CIでも動かさない
+- 2つは同時に進めてよい。検証環境はポートが固定で1つしか起動できないため、`check-app` だけが使う
+- 指摘はうのみにせず確かめてから直す。見つかった不具合には、修正前に失敗するテストを足す
+- 直して振る舞いが変わったら、もう1回だけ行う。それでも残る指摘は、PRに書いて利用者の判断に任せる
+- 結果は、PRの「実施した検証」と「検証できていない部分とその理由」に書く。マージの合否には使わない
+
 ## プロジェクト概要
 
 InvestLogixは、日本株と米国株のポートフォリオを管理するためのWebアプリケーションです。取引記録、保有株管理、配当管理、ポートフォリオ分析、Slack通知などの機能を提供します。

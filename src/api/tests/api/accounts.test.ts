@@ -169,6 +169,91 @@ describe("複数口座", () => {
     for (const item of nisa2026) expect(item.accumulation_used).toBe(0)
   })
 
+  it("生涯非課税保有限度額を移動平均簿価で計算し、前年以前の売却だけ枠復活させ、当年売却は翌年復活予定に分けること", async () => {
+    const { ids } = await setupFamily()
+    const [parentId, child1Id] = ids
+
+    // 旧NISA・ジュニアNISAは生涯枠の対象外
+    await createTransaction(parentId, trade("8058", "buy", 100, 1000, "2023-06-01T00:00:00+09:00", "旧NISA"))
+    await createTransaction(
+      child1Id,
+      trade("8058", "buy", 100, 1000, "2023-06-01T00:00:00+09:00", "ジュニアNISA")
+    )
+
+    // 成人成長投資枠:
+    // 2024: 100株 @ 1000 (=100,000), 2025: 100株 @ 2000 (=200,000) → 200株・平均1500・簿価300,000
+    await createTransaction(
+      parentId,
+      trade("8058", "buy", 100, 1000, "2024-02-01T00:00:00+09:00", "NISA(成長投資枠)")
+    )
+    await createTransaction(
+      parentId,
+      trade("8058", "buy", 100, 2000, "2025-02-01T00:00:00+09:00", "NISA(成長投資枠)")
+    )
+    // 2025: 100株売却 → 簿価150,000解放（2026年には復活済み）。残100株・簿価150,000
+    await createTransaction(
+      parentId,
+      trade("8058", "sell", 100, 2500, "2025-06-01T00:00:00+09:00", "NISA(成長投資枠)")
+    )
+    // 2026: 100株 @ 3000 追加買付 (=300,000) → 200株・平均2250・簿価450,000
+    // 2026: 50株売却 → 簿価112,500解放予定（2026年中はお預け、2027年に復活）
+    await createTransaction(
+      parentId,
+      trade("8058", "buy", 100, 3000, "2026-01-10T00:00:00+09:00", "NISA(成長投資枠)")
+    )
+    await createTransaction(
+      parentId,
+      trade("8058", "sell", 50, 4000, "2026-05-01T00:00:00+09:00", "NISA(成長投資枠)")
+    )
+    // 2026: 成人つみたて投資枠で 100株 @ 500 (=50,000)
+    await createTransaction(
+      parentId,
+      trade("7203", "buy", 100, 500, "2026-03-01T00:00:00+09:00", "NISA(つみたて投資枠)")
+    )
+    // 2027: 未来年の買付は year=2026 に含めない
+    await createTransaction(
+      child1Id,
+      trade("7203", "buy", 100, 600, "2027-01-10T00:00:00+09:00", "NISA(つみたて投資枠)")
+    )
+
+    const byId = (rows: { account_id: number }[]) => Object.fromEntries(rows.map((r) => [r.account_id, r]))
+
+    const y2026 = byId(await body(await call("GET", "/api/v1/accounts/nisa-summary?year=2026")))
+    expect(y2026[parentId]).toMatchObject({
+      growth_used: 300_000,
+      accumulation_used: 50_000,
+      lifetime_used: 500_000,
+      lifetime_limit: 18_000_000,
+      lifetime_growth_used: 450_000,
+      lifetime_growth_limit: 12_000_000,
+      lifetime_pending_release: 112_500,
+      lifetime_growth_pending_release: 112_500,
+    })
+    expect(y2026[child1Id]).toMatchObject({
+      lifetime_used: 0,
+      lifetime_limit: 0,
+      lifetime_growth_used: 0,
+      lifetime_growth_limit: 0,
+      lifetime_pending_release: 0,
+      lifetime_growth_pending_release: 0,
+      warnings: [],
+    })
+
+    // 2027年になると、2026年の売却簿価 112,500 が復活する
+    const y2027 = byId(await body(await call("GET", "/api/v1/accounts/nisa-summary?year=2027")))
+    expect(y2027[parentId]).toMatchObject({
+      lifetime_used: 387_500,
+      lifetime_growth_used: 337_500,
+      lifetime_pending_release: 0,
+      lifetime_growth_pending_release: 0,
+    })
+    expect(y2027[child1Id]).toMatchObject({
+      accumulation_used: 60_000,
+      lifetime_used: 60_000,
+      lifetime_limit: 6_000_000,
+    })
+  })
+
   it("登録済みの分割より前の買付を後から足しても、分割を調整して作り直すこと", async () => {
     const { accountId } = await authUser()
     await createTransaction(accountId, trade("8058", "buy", 100, 2500, "2024-07-01T00:00:00+09:00", "特定"))
@@ -248,5 +333,19 @@ describe("ポートフォリオ履歴", () => {
     const history = await body(await call("GET", "/api/v1/portfolio/history"))
     expect(history).toHaveLength(1)
     expect(history[0].total_cost).toBe(450000)
+
+    const parentHistory = await body(await call("GET", `/api/v1/portfolio/history?account_id=${parentId}`))
+    expect(parentHistory).toHaveLength(1)
+    expect(parentHistory[0].total_cost).toBe(300000)
+
+    const child1History = await body(await call("GET", `/api/v1/portfolio/history?account_id=${child1Id}`))
+    expect(child1History).toHaveLength(1)
+    expect(child1History[0].total_cost).toBe(150000)
+
+    const other = await createUser({ username: "other2", email: "other2@example.com" }, false, owner.db)
+    const [otherAccount] = await owner.db.select().from(accounts).where(eq(accounts.user_id, other.user_id))
+    expect(
+      (await call("GET", `/api/v1/portfolio/history?account_id=${otherAccount.account_id}`)).status
+    ).toBe(404)
   })
 })

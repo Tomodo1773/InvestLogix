@@ -77,3 +77,19 @@ export function formatDate(dateString: string | null): string {
 export function formatNisaType(nisaType: "adult" | "minor"): string {
   return nisaType === "minor" ? "こどもNISA" : "成人NISA"
 }
+
+const jstDatePartsFormatter = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+})
+
+/** 日時文字列を JST の { year, month, day } に分解する（ブラウザTZに依存させない） */
+export function getJstDateParts(dateString: string): { year: string; month: string; day: string } | null {
+  const date = new Date(dateString)
+  if (Number.isNaN(date.getTime())) return null
+  const parts = jstDatePartsFormatter.formatToParts(date)
+  const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? ""
+  return { year: pick("year"), month: pick("month"), day: pick("day") }
+}

@@ -1,7 +1,7 @@
 /** 取引APIのテスト（現行 test_transactions.py と test_datetime_jst_response.py の取引分の移植） */
 import { eq } from "drizzle-orm"
 import { afterAll, beforeEach, describe, expect, it } from "vitest"
-import { holdings, transactions } from "../../src/db/schema.ts"
+import { accounts, holdings, transactions } from "../../src/db/schema.ts"
 import { ownerDatabase, resetDatabase } from "../helpers.ts"
 import {
   authUser,
@@ -226,14 +226,33 @@ describe("集計", () => {
     expect(data.find((d) => d.year === 2024 && d.month === 11)).toBeUndefined()
   })
 
-  it("年次集計はJSTの年で集計すること（UTCなら前年になる取引）", async () => {
-    const { accountId } = await authUser()
+  it("年次集計はJSTの年で集計し、口座を指定できること", async () => {
+    const { user, accountId } = await authUser()
+    const [child] = await owner.db
+      .insert(accounts)
+      .values({ user_id: user.user_id, name: "長男", nisa_type: "minor" })
+      .returning()
     await post(accountId, trade("8058", "buy", 10, 3000, "2024-01-01T00:00:00+09:00"))
+    await post(
+      child.account_id,
+      trade("7203", "buy", 5, 2000, "2024-05-01T00:00:00+09:00", "NISA(つみたて投資枠)")
+    )
 
-    const data: { year: number }[] = await body(await call("GET", "/api/v1/transactions/yearly-summary"))
+    const all: { year: number }[] = await body(await call("GET", "/api/v1/transactions/yearly-summary"))
+    expect(all.find((d) => d.year === 2024)).toMatchObject({
+      total_purchase: { NISAGrowth: 30000, NISAAccumulation: 10000 },
+    })
+    expect(all.find((d) => d.year === 2023)).toBeUndefined()
 
-    expect(data.find((d) => d.year === 2024)).toMatchObject({ total_purchase: { NISAGrowth: 30000 } })
-    expect(data.find((d) => d.year === 2023)).toBeUndefined()
+    const childOnly: { year: number }[] = await body(
+      await call("GET", `/api/v1/transactions/yearly-summary?account_id=${child.account_id}`)
+    )
+    expect(childOnly).toEqual([
+      {
+        year: 2024,
+        total_purchase: { juniorNISA: 0, oldNISA: 0, NISAAccumulation: 10000, NISAGrowth: 0, specific: 0 },
+      },
+    ])
   })
 })
 

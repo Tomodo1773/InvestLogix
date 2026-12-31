@@ -15,11 +15,14 @@ const withAccountQuery = (base: string, accountId: number | null | undefined) =>
 export const SWR_KEYS = {
   me: "/api/v1/users/me",
   accounts: "/api/v1/accounts/",
-  accountsNisaSummary: (year: number) => `/api/v1/accounts/nisa-summary?year=${year}`,
+  accountsNisaSummary: (year?: number) =>
+    year === undefined ? "/api/v1/accounts/nisa-summary" : `/api/v1/accounts/nisa-summary?year=${year}`,
   portfolioSummary: (accountId: number | null = null) =>
     withAccountQuery("/api/v1/portfolio/summary", accountId),
-  portfolioHistory: "/api/v1/portfolio/history",
-  weeklyPerformance: "/api/v1/portfolio/weekly-performance",
+  portfolioHistory: (accountId: number | null = null) =>
+    withAccountQuery("/api/v1/portfolio/history", accountId),
+  weeklyPerformance: (accountId: number | null = null) =>
+    withAccountQuery("/api/v1/portfolio/weekly-performance", accountId),
   holdings: (accountId: number | null = null) => withAccountQuery("/api/v1/holdings/", accountId),
   transactions: (accountId: number | null = null) => withAccountQuery("/api/v1/transactions/", accountId),
   transactionsMonthly: (accountId: number | null = null) =>

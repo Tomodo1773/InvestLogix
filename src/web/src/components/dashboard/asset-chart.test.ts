@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { PortfolioHistoryItem } from "@/lib/api/types"
-import { filterDataByTimeFrame } from "./asset-chart"
+import { filterDataByTimeFrame, formatAssetAxisValue } from "./asset-chart"
 
 describe("filterDataByTimeFrame", () => {
   const testData: PortfolioHistoryItem[] = [
@@ -94,5 +94,23 @@ describe("filterDataByTimeFrame", () => {
   it("空配列が渡された場合に空配列を返す", () => {
     const result = filterDataByTimeFrame([], "monthly")
     expect(result).toEqual([])
+  })
+
+  it("UTCでは前年になるJST元日のデータをJSTの年・月で集約する", () => {
+    const items: PortfolioHistoryItem[] = [
+      { ...testData[0], date: "2026-12-31T14:59:00Z" }, // JST 2026-12-31 23:59
+      { ...testData[1], date: "2026-12-31T15:00:00Z" }, // JST 2027-01-01 00:00
+    ]
+
+    expect(filterDataByTimeFrame(items, "yearly")).toHaveLength(2)
+    expect(filterDataByTimeFrame(items, "monthly")).toHaveLength(2)
+  })
+})
+
+describe("formatAssetAxisValue", () => {
+  it("金額の大きさに応じてM・万・円でフォーマットする", () => {
+    expect(formatAssetAxisValue(2_500_000)).toBe("2.5M")
+    expect(formatAssetAxisValue(150_000)).toBe("15万")
+    expect(formatAssetAxisValue(5_000)).toBe("5,000")
   })
 })

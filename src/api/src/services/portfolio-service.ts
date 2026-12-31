@@ -1,19 +1,51 @@
 /** ポートフォリオ全体の集計・履歴の保存と、週次レポートの通知 */
 import { and, asc, desc, eq, isNull, lte, sql } from "drizzle-orm"
 import { type Executor, type Tx, withUserTransaction } from "../db/index.ts"
-import { dividends, portfolioHistory, users } from "../db/schema.ts"
+import { dividends, portfolioHistory, transactions, users } from "../db/schema.ts"
 import { logger } from "../logger.ts"
 import { nowJst } from "../utils/datetime.ts"
-import { listAccounts } from "./account-service.ts"
+import { ensureAccountExists, listAccounts } from "./account-service.ts"
 import { generateChangeReasons } from "./change-reason.ts"
 import { dividendAfterTax, listHoldings, prefetchQuotes, updateAllHoldingsPl } from "./holding-service.ts"
-import { canSendSlackNotification, sendWeeklySummaryNotification } from "./notification.ts"
+import {
+  type AccountWeeklySummary,
+  canSendSlackNotification,
+  sendWeeklySummaryNotification,
+} from "./notification.ts"
+import { replaySymbolTransactions } from "./position-calculator.ts"
 import { calculateWeeklyPerformance, getTopBottomPerformers } from "./weekly-performance.ts"
 
-type HistoryValues = Omit<
-  typeof portfolioHistory.$inferInsert,
-  "history_id" | "user_id" | "account_id" | "date"
->
+type HistoryValues = {
+  total_cost: number
+  total_market_value: number
+  total_unrealized_pl: number
+  total_unrealized_pl_percentage: number
+  total_realized_pl: number
+  total_dividend: number
+  total_pl: number
+  total_pl_percentage: number
+}
+
+function computeHistoryValues(
+  total_cost: number,
+  total_market_value: number,
+  total_realized_pl: number,
+  total_dividend: number
+): HistoryValues {
+  const total_unrealized_pl = total_market_value - total_cost
+  const total_pl = total_unrealized_pl + total_realized_pl + total_dividend
+  const percentOfCost = (value: number) => (total_cost > 0 ? (value / total_cost) * 100 : 0)
+  return {
+    total_cost,
+    total_market_value,
+    total_unrealized_pl,
+    total_unrealized_pl_percentage: percentOfCost(total_unrealized_pl),
+    total_realized_pl,
+    total_dividend,
+    total_pl,
+    total_pl_percentage: percentOfCost(total_pl),
+  }
+}
 
 /** 評価額・取得原価・損益・配当の合計と、市場別・通貨別の評価額。accountId を省くと全口座合算 */
 export async function getPortfolioSummary(tx: Executor, userId: number, accountId?: number) {
@@ -41,10 +73,12 @@ export async function getPortfolioSummary(tx: Executor, userId: number, accountI
         accountId === undefined ? undefined : eq(dividends.account_id, accountId)
       )
     )
-  const total_dividend = dividend?.total ?? 0
-  const total_unrealized_pl = total_market_value - total_cost
-  const total_pl = total_unrealized_pl + total_realized_pl + total_dividend
-  const percentOfCost = (value: number) => (total_cost > 0 ? (value / total_cost) * 100 : 0)
+  const metrics = computeHistoryValues(
+    total_cost,
+    total_market_value,
+    total_realized_pl,
+    dividend?.total ?? 0
+  )
 
   logger.info("PortfolioSummaryを集計しました", {
     action: "aggregate",
@@ -52,18 +86,7 @@ export async function getPortfolioSummary(tx: Executor, userId: number, accountI
     account_id: accountId ?? null,
     holdings_count: holdingList.length,
   })
-  return {
-    total_cost,
-    total_market_value,
-    total_unrealized_pl,
-    total_unrealized_pl_percentage: percentOfCost(total_unrealized_pl),
-    total_realized_pl,
-    total_dividend,
-    total_pl,
-    total_pl_percentage: percentOfCost(total_pl),
-    holdings_by_market,
-    holdings_by_currency,
-  }
+  return { ...metrics, holdings_by_market, holdings_by_currency }
 }
 
 /** サマリーから履歴に保存する値（市場別・通貨別の内訳を除く） */
@@ -77,18 +100,93 @@ function historyValues({
 
 /**
  * 現在の状態を、全口座合算と口座ごとのスナップショットとして同じ日時で保存する
- * 保存した行と全体のサマリーを返す（呼び出し元で集計し直さない）
+ * - 口座数が増えてもクエリ数が定数になるよう、保有・取引・配当をまとめて読んでメモリ上で集計する
  */
 export async function createPortfolioHistory(tx: Tx, userId: number) {
   const date = nowJst()
-  const summary = await getPortfolioSummary(tx, userId)
   const accountList = await listAccounts(tx, userId)
+  const allHoldings = await listHoldings(tx, userId)
+  const priceBySymbol = new Map(allHoldings.map((h) => [h.symbol, h.current_price ?? 0]))
+
+  const allTxs = await tx
+    .select({
+      transaction_id: transactions.transaction_id,
+      account_id: transactions.account_id,
+      symbol: transactions.symbol,
+      transaction_type: transactions.transaction_type,
+      quantity: transactions.quantity,
+      price: transactions.price,
+      adjusted_quantity: transactions.adjusted_quantity,
+      adjusted_price: transactions.adjusted_price,
+      transaction_date: transactions.transaction_date,
+    })
+    .from(transactions)
+    .where(eq(transactions.user_id, userId))
+
+  const dividendRows = await tx
+    .select({ account_id: dividends.account_id, total: dividendAfterTax })
+    .from(dividends)
+    .where(eq(dividends.user_id, userId))
+    .groupBy(dividends.account_id)
+  const dividendByAccount = new Map(dividendRows.map((r) => [r.account_id, r.total]))
+
+  const txsBySymbol = new Map<string, typeof allTxs>()
+  for (const row of allTxs) {
+    const list = txsBySymbol.get(row.symbol)
+    if (list) list.push(row)
+    else txsBySymbol.set(row.symbol, [row])
+  }
+
+  const holdings_by_market: Record<string, number> = {}
+  const holdings_by_currency: Record<string, number> = {}
+  let totalCost = 0
+  let totalMarketValue = 0
+  let totalRealizedPl = 0
+  for (const h of allHoldings) {
+    const marketValue = h.market_value ?? 0
+    holdings_by_market[h.market] = (holdings_by_market[h.market] ?? 0) + marketValue
+    holdings_by_currency[h.currency] = (holdings_by_currency[h.currency] ?? 0) + marketValue
+    totalCost += h.total_cost
+    totalMarketValue += marketValue
+    totalRealizedPl += h.realized_pl ?? 0
+  }
+  const totalDividend = [...dividendByAccount.values()].reduce((sum, v) => sum + v, 0)
+  const summary = {
+    ...computeHistoryValues(totalCost, totalMarketValue, totalRealizedPl, totalDividend),
+    holdings_by_market,
+    holdings_by_currency,
+  }
+
+  const totalsByAccount = new Map(
+    accountList.map((a) => [a.account_id, { cost: 0, marketValue: 0, realizedPl: 0 }])
+  )
+  for (const [symbol, symbolTxs] of txsBySymbol) {
+    const replay = replaySymbolTransactions(symbolTxs, symbol)
+    const currentPrice = priceBySymbol.get(symbol) ?? 0
+    for (const [accountId, pos] of replay.by_account) {
+      const acc = totalsByAccount.get(accountId)
+      if (!acc) continue
+      acc.cost += pos.total_cost
+      acc.marketValue += pos.quantity * currentPrice
+      acc.realizedPl += pos.realized_pl
+    }
+  }
+
+  const accountSnapshots = accountList.map((account) => {
+    const acc = totalsByAccount.get(account.account_id)!
+    const values = computeHistoryValues(
+      acc.cost,
+      acc.marketValue,
+      acc.realizedPl,
+      dividendByAccount.get(account.account_id) ?? 0
+    )
+    return { account_id: account.account_id, account_name: account.name, ...values }
+  })
+
   const rows: (HistoryValues & { account_id: number | null })[] = [
     { account_id: null, ...historyValues(summary) },
+    ...accountSnapshots.map(({ account_name: _, ...rest }) => rest),
   ]
-  for (const { account_id } of accountList) {
-    rows.push({ account_id, ...historyValues(await getPortfolioSummary(tx, userId, account_id)) })
-  }
   const [history] = await tx
     .insert(portfolioHistory)
     .values(rows.map((row) => ({ ...row, user_id: userId, date })))
@@ -99,34 +197,37 @@ export async function createPortfolioHistory(tx: Tx, userId: number) {
     history_id: history.history_id,
     account_snapshots: accountList.length,
   })
-  return { history, summary }
+  return { history, summary, accountSnapshots }
 }
 
-/** 全口座合算の履歴（日付の古い順） */
-export async function getPortfolioHistory(tx: Executor, userId: number) {
+/** 資産推移の履歴（日付の古い順）。accountId を省くと全口座合算 */
+export async function getPortfolioHistory(tx: Executor, userId: number, accountId?: number) {
+  if (accountId !== undefined) await ensureAccountExists(tx, userId, accountId)
   const rows = await tx
-    .select()
-    .from(portfolioHistory)
-    .where(and(eq(portfolioHistory.user_id, userId), isNull(portfolioHistory.account_id)))
-    .orderBy(asc(portfolioHistory.date))
-  return rows.map(({ history_id: _, user_id: __, account_id: ___, ...history }) => history)
-}
-
-/** 6日以上前で最も新しい、全口座合算の履歴（前週の基準） */
-async function previousWeekHistory(tx: Executor, userId: number) {
-  const [previous] = await tx
     .select()
     .from(portfolioHistory)
     .where(
       and(
         eq(portfolioHistory.user_id, userId),
-        isNull(portfolioHistory.account_id),
-        lte(portfolioHistory.date, sql`now() - interval '6 days'`)
+        accountId === undefined
+          ? isNull(portfolioHistory.account_id)
+          : eq(portfolioHistory.account_id, accountId)
       )
     )
-    .orderBy(desc(portfolioHistory.date))
-    .limit(1)
-  return previous
+    .orderBy(asc(portfolioHistory.date))
+  return rows.map(({ history_id: _, user_id: __, account_id: ___, ...history }) => history)
+}
+
+/** 6日以上前で最も新しい、全口座合算と口座ごとの履歴（前週の基準）。1クエリでまとめて読む */
+async function previousWeekHistories(tx: Executor, userId: number) {
+  const rows = await tx
+    .selectDistinctOn([portfolioHistory.account_id])
+    .from(portfolioHistory)
+    .where(
+      and(eq(portfolioHistory.user_id, userId), lte(portfolioHistory.date, sql`now() - interval '6 days'`))
+    )
+    .orderBy(asc(portfolioHistory.account_id), desc(portfolioHistory.date))
+  return new Map(rows.map((row) => [row.account_id, row]))
 }
 
 /**
@@ -138,8 +239,23 @@ export async function updateAndNotify(userId: number) {
   const quotes = await prefetchQuotes(userId)
   const prepared = await withUserTransaction(userId, async (tx) => {
     const { failedSymbols } = await updateAllHoldingsPl(tx, userId, quotes)
-    const { history: current, summary } = await createPortfolioHistory(tx, userId)
-    const previous = await previousWeekHistory(tx, userId)
+    const { history: current, summary, accountSnapshots } = await createPortfolioHistory(tx, userId)
+    const previousByAccount = await previousWeekHistories(tx, userId)
+    const previous = previousByAccount.get(null)
+    // 口座ごとの比較期間が全体とズレないよう、合算の基準日時に一致する履歴だけを採用する
+    const account_summaries: AccountWeeklySummary[] | undefined =
+      accountSnapshots.length > 1
+        ? accountSnapshots.map((snapshot) => {
+            const candidate = previousByAccount.get(snapshot.account_id)
+            const prev = previous && candidate?.date === previous.date ? candidate : undefined
+            return {
+              account_name: snapshot.account_name,
+              total_market_value: snapshot.total_market_value,
+              total_pl: snapshot.total_pl,
+              weekly_change: prev ? snapshot.total_pl - prev.total_pl : null,
+            }
+          })
+        : undefined
     const [user] = await tx
       .select({ slack_user_id: users.slack_user_id })
       .from(users)
@@ -159,6 +275,7 @@ export async function updateAndNotify(userId: number) {
         weekly_change: previous ? current.total_pl - previous.total_pl : null,
         // レポートの対象期間を「前週の基準日 → 当日」で表示する
         previous_date: previous?.date ?? null,
+        account_summaries,
       },
     }
   })

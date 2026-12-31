@@ -69,6 +69,59 @@ it("サマリは項目名と値の対の表になること", () => {
   ])
 })
 
+it("口座別内訳があればサマリの下に表で出し、無ければ出さないこと", () => {
+  const withoutAccounts = buildWeeklyReportBlocks(portfolioData(), topPerformers, bottomPerformers, sections)
+  expect(JSON.stringify(withoutAccounts)).not.toContain("口座別内訳")
+
+  const withAccounts = buildWeeklyReportBlocks(
+    portfolioData({
+      account_summaries: [
+        {
+          account_name: "自分",
+          total_market_value: 4_000_000,
+          total_pl: 300_000,
+          weekly_change: 100_000,
+        },
+        {
+          account_name: "長男",
+          total_market_value: 1_432_100,
+          total_pl: 132_100,
+          weekly_change: null,
+        },
+      ],
+    }),
+    topPerformers,
+    bottomPerformers,
+    sections
+  )
+  const breakdown = tables(withAccounts)[1]
+  expect(breakdown.column_settings[0]).toEqual({ align: "left", is_wrapped: true })
+  expect(breakdown.rows.map((row: Block[]) => row.map((cell) => cell.text))).toEqual([
+    ["口座", "時価総額", "総損益", "前週比"],
+    ["自分", "4,000,000円", "+300,000円", "+100,000円"],
+    ["長男", "1,432,100円", "+132,100円", "-"],
+  ])
+
+  const older: Block[] = buildWeeklyReportBlocks(
+    portfolioData({
+      previous_date: "2026-07-01T00:00:00+09:00",
+      account_summaries: [
+        {
+          account_name: "自分",
+          total_market_value: 4_000_000,
+          total_pl: 300_000,
+          weekly_change: 100_000,
+        },
+      ],
+    }),
+    topPerformers,
+    bottomPerformers,
+    sections
+  )
+  expect(older[2].text.text).toContain("前回比")
+  expect(tables(older)[1].rows[0][3].text).toBe("前回比")
+})
+
 it("ランキングは銘柄に順位を付け、騰落率を色分けすること", () => {
   const blocks = buildWeeklyReportBlocks(portfolioData(), topPerformers, bottomPerformers, sections)
 
@@ -136,8 +189,11 @@ it("ランキングが空なら、その旨のメッセージにすること", (
   expect(blocks).toContainEqual({ type: "section", text: { type: "mrkdwn", text: "データなし" } })
 })
 
-it("通知の代替テキストに前週比を載せること", () => {
+it("通知の代替テキストに前週比・前回比を載せること", () => {
   expect(fallbackText(123_456)).toBe(`${HEADER_EMOJI_UP} InvestLogix 週次レポート ｜ 前週比 +123,456円`)
+  expect(fallbackText(123_456, "前回比")).toBe(
+    `${HEADER_EMOJI_UP} InvestLogix 週次レポート ｜ 前回比 +123,456円`
+  )
   expect(fallbackText(null)).toBe(":bar_chart: InvestLogix 週次レポート")
 })
 

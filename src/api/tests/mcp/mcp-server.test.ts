@@ -4,7 +4,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { eq } from "drizzle-orm"
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest"
-import { priceHistory } from "../../src/db/schema.ts"
+import { accounts, priceHistory } from "../../src/db/schema.ts"
 import mcpApp from "../../src/mcp/app.ts"
 import { authUser, call, createTransaction, useExternalApis } from "../api/fixtures.ts"
 import { authenticateAs, ownerDatabase, resetDatabase } from "../helpers.ts"
@@ -14,7 +14,10 @@ useExternalApis()
 beforeEach(() => resetDatabase(owner))
 afterAll(() => owner.client.end())
 
+const ACCOUNT_FIELDS = ["account_id", "name", "nisa_type"]
 const TRANSACTION_FIELDS = [
+  "account_id",
+  "account_name",
   "account_type",
   "adjusted_price",
   "adjusted_quantity",
@@ -22,6 +25,7 @@ const TRANSACTION_FIELDS = [
   "price",
   "quantity",
   "realized_pl",
+  "settlement_date",
   "stock_name",
   "symbol",
   "tax",
@@ -30,6 +34,8 @@ const TRANSACTION_FIELDS = [
   "usd_price",
 ]
 const DIVIDEND_FIELDS = [
+  "account_id",
+  "account_name",
   "fee",
   "net_amount",
   "payment_date",
@@ -177,6 +183,7 @@ describe("参照系ツール", () => {
     expect(keys(toolsByName)).toEqual([
       "get_holding",
       "get_price_history",
+      "list_accounts",
       "list_dividends",
       "list_holdings",
       "list_transactions",
@@ -185,14 +192,18 @@ describe("参照系ツール", () => {
       expect(tool.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false })
 
     // 入力と出力のスキーマ
+    const accountsTool: Structured = toolsByName.list_accounts
+    expect(keys(accountsTool.outputSchema.properties)).toEqual(["accounts"])
+    expect(keys(accountsTool.outputSchema.properties.accounts.items.properties)).toEqual(ACCOUNT_FIELDS)
+
     const listTool: Structured = toolsByName.list_holdings
-    expect(keys(listTool.inputSchema.properties)).toEqual(["order", "sort_by"])
+    expect(keys(listTool.inputSchema.properties)).toEqual(["account_id", "order", "sort_by"])
     expect(listTool.inputSchema.properties.sort_by).toMatchObject({
       default: "market_value",
       enum: ["market_value", "unrealized_pl", "unrealized_pl_percentage", "total_pl", "total_pl_percentage"],
     })
     expect(listTool.inputSchema.properties.order).toMatchObject({ default: "desc", enum: ["asc", "desc"] })
-    expect(keys(listTool.outputSchema.properties)).toEqual(["holdings"])
+    expect(keys(listTool.outputSchema.properties)).toEqual(["account_id", "holdings"])
     expect(keys(listTool.outputSchema.properties.holdings.items.properties)).toEqual(LIST_FIELDS)
 
     for (const [name, collection, fields] of [
@@ -200,14 +211,19 @@ describe("参照系ツール", () => {
       ["list_dividends", "dividends", DIVIDEND_FIELDS],
     ] as const) {
       const tool: Structured = toolsByName[name]
-      expect(keys(tool.inputSchema.properties)).toEqual(["limit", "symbol"])
+      expect(keys(tool.inputSchema.properties)).toEqual(["account_id", "limit", "symbol"])
       expect(tool.inputSchema.properties.limit).toMatchObject({ default: 20, minimum: 1, maximum: 100 })
       expect(tool.inputSchema.properties.symbol.default).toBeNull()
+      expect(tool.inputSchema.properties.account_id.default).toBeNull()
       expect(keys(tool.outputSchema.properties)).toEqual([collection])
       const item = tool.outputSchema.properties[collection].items
       expect(keys(item.properties)).toEqual(fields)
       expect(item.required.toSorted()).toEqual(fields)
     }
+    expect(keys((toolsByName.get_holding as Structured).inputSchema.properties)).toEqual([
+      "account_id",
+      "symbol",
+    ])
     expect(keys((toolsByName.get_holding as Structured).outputSchema.properties)).toEqual(DETAIL_FIELDS)
 
     // 並び替え
@@ -289,12 +305,83 @@ describe("参照系ツール", () => {
       tax: 0,
       transaction_date: "2024-04-01T00:00:00+09:00",
     })
-    expect((await callTool("list_holdings")).structured).toEqual({ holdings: [] })
+    expect((await callTool("list_holdings")).structured).toEqual({ account_id: null, holdings: [] })
     for (const symbol of ["8058", "AAPL"]) {
       const result = await callTool("get_holding", { symbol })
       expect(result.isError).toBe(true)
       expect(errorText(result)).toContain("見つかりません")
     }
+  })
+
+  it("口座一覧を取得し、口座IDで絞り込み、他人の口座IDはエラーで返すこと", async () => {
+    const { user, accountId } = await authUser()
+    const [child] = await owner.db
+      .insert(accounts)
+      .values({ user_id: user.user_id, name: "長男", nisa_type: "minor" })
+      .returning()
+    await createTransaction(accountId, {
+      symbol: "8058",
+      transaction_type: "buy",
+      quantity: 100,
+      price: 3000,
+      account_type: "NISA(成長投資枠)",
+      fee: 0,
+      tax: 0,
+      transaction_date: "2024-01-01T00:00:00+09:00",
+    })
+    await createTransaction(child.account_id, {
+      symbol: "AAPL",
+      transaction_type: "buy",
+      quantity: 10,
+      price: 36000,
+      usd_price: 240,
+      account_type: "NISA(つみたて投資枠)",
+      fee: 0,
+      tax: 0,
+      transaction_date: "2024-01-01T00:00:00+09:00",
+    })
+    expect(
+      (await call("POST", "/api/v1/dividends/", dividend(child.account_id, "AAPL", 5000, 0, 0))).status
+    ).toBe(200)
+    const other = await authUser("other-user", "other@example.com")
+    authenticateAs("test@example.com")
+
+    await connect()
+    expect((await callTool("list_accounts")).structured.accounts).toEqual([
+      { account_id: accountId, name: "自分", nisa_type: "adult" },
+      { account_id: child.account_id, name: "長男", nisa_type: "minor" },
+    ])
+    expect((await callTool("list_holdings", { account_id: child.account_id })).structured).toMatchObject({
+      account_id: child.account_id,
+      holdings: [{ symbol: "AAPL" }],
+    })
+    expect(
+      (await callTool("get_holding", { symbol: "AAPL", account_id: child.account_id })).structured
+        .account_holdings
+    ).toEqual([
+      {
+        account_id: child.account_id,
+        account_name: "長男",
+        account_type: "NISA(つみたて投資枠)",
+        quantity: 10,
+      },
+    ])
+    expect(
+      (await callTool("list_transactions", { account_id: accountId })).structured.transactions
+    ).toMatchObject([{ account_id: accountId, account_name: "自分", symbol: "8058" }])
+    expect(
+      (await callTool("list_dividends", { account_id: child.account_id })).structured.dividends
+    ).toMatchObject([{ account_id: child.account_id, account_name: "長男", symbol: "AAPL" }])
+    expect((await callTool("list_dividends", { account_id: accountId })).structured).toEqual({
+      dividends: [],
+    })
+
+    const foreign = await callTool("list_holdings", { account_id: other.accountId })
+    expect(foreign.isError).toBe(true)
+    expect(errorText(foreign)).toBe("指定された口座が見つかりません")
+
+    const overflow = await callTool("list_holdings", { account_id: 2_147_483_648 })
+    expect(overflow.isError).toBe(true)
   })
 
   it("空白だけの銘柄コードは理由を添えて失敗すること", async () => {

@@ -20,7 +20,10 @@ export default function Holdings() {
     mutate,
   } = useSWR(SWR_KEYS.holdings(selectedAccountId), () => getHoldings(selectedAccountId))
 
-  const { data: weeklyPerformance } = useSWR(SWR_KEYS.weeklyPerformance, getWeeklyPerformance)
+  const { data: weeklyPerformance, mutate: mutateWeeklyPerformance } = useSWR(
+    SWR_KEYS.weeklyPerformance(selectedAccountId),
+    () => getWeeklyPerformance(selectedAccountId)
+  )
 
   const weeklyChangeMap = useMemo(() => buildWeeklyChangeMap(weeklyPerformance), [weeklyPerformance])
 
@@ -29,6 +32,7 @@ export default function Holdings() {
 
   const handleRefresh = () => {
     mutate()
+    mutateWeeklyPerformance()
   }
 
   const handleRecalculate = async () => {
@@ -36,13 +40,12 @@ export default function Holdings() {
     setRecalcError(null)
     try {
       await recalculateAllHoldings()
-      await mutate()
-      globalMutate(
+      await globalMutate(
         (key) =>
           typeof key === "string" &&
           (key.startsWith("/api/v1/holdings/") ||
             key.startsWith("/api/v1/portfolio/summary") ||
-            key === SWR_KEYS.portfolioHistory)
+            key.startsWith("/api/v1/portfolio/weekly-performance"))
       )
     } catch (e) {
       setRecalcError(e instanceof Error ? e.message : "再計算に失敗しました")

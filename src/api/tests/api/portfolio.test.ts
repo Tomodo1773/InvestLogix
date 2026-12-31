@@ -1,10 +1,12 @@
 /** ポートフォリオAPIの結合テスト（現行 test_portfolio.py・test_weekly_performance.py の移植） */
-import { sql } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { afterAll, beforeEach, describe, expect, it } from "vitest"
 import { withUserTransaction } from "../../src/db/index.ts"
-import { portfolioHistory, priceHistory } from "../../src/db/schema.ts"
+import { accounts, portfolioHistory, priceHistory } from "../../src/db/schema.ts"
+import { createUser } from "../../src/services/user-service.ts"
 import { calculateWeeklyPerformance, getTopBottomPerformers } from "../../src/services/weekly-performance.ts"
 import type { StockWeeklyPerformance } from "../../src/types.ts"
+import { addDays, todayJst } from "../../src/utils/datetime.ts"
 import { ownerDatabase, resetDatabase } from "../helpers.ts"
 import {
   authUser,
@@ -230,9 +232,104 @@ describe("週間騰落率", () => {
 
     expect(data).toMatchObject({ top_performers: [], bottom_performers: [], all_performers: [] })
   })
+
+  it("口座を指定すると、その口座で保有中の銘柄だけを返し、他人の口座は404にすること", async () => {
+    const { user, accountId } = await authUser()
+    const [child] = await owner.db
+      .insert(accounts)
+      .values({ user_id: user.user_id, name: "長男", nisa_type: "minor" })
+      .returning()
+    await setupJapaneseStock(accountId)
+    await setupUsStock(child.account_id)
+    await setWeeklyCloses("8058", 3000, 3300)
+    await setWeeklyCloses("AAPL", 240.36, 216.324)
+
+    const parentData = await body(
+      await call("GET", `/api/v1/portfolio/weekly-performance?account_id=${accountId}`)
+    )
+    expect(parentData.all_performers.map((p: StockWeeklyPerformance) => p.symbol)).toEqual(["8058"])
+
+    const childData = await body(
+      await call("GET", `/api/v1/portfolio/weekly-performance?account_id=${child.account_id}`)
+    )
+    expect(childData.all_performers.map((p: StockWeeklyPerformance) => p.symbol)).toEqual(["AAPL"])
+
+    const other = await createUser({ username: "other", email: "other@example.com" }, false, owner.db)
+    const [otherAccount] = await owner.db.select().from(accounts).where(eq(accounts.user_id, other.user_id))
+    expect(
+      (await call("GET", `/api/v1/portfolio/weekly-performance?account_id=${otherAccount.account_id}`)).status
+    ).toBe(404)
+  })
 })
 
 describe("POST /api/v1/portfolio/update-and-notify", () => {
+  it("複数口座があれば口座別内訳を載せ、合算と基準日時が異なる口座の前週比は伏せること", async () => {
+    const { user, accountId } = await authUser()
+    const [child] = await owner.db
+      .insert(accounts)
+      .values({ user_id: user.user_id, name: "長男", nisa_type: "minor" })
+      .returning()
+    await setupJapaneseStock(accountId)
+    await setupUsStock(child.account_id)
+    await call("PUT", "/api/v1/users/me/slack-user-id", { slack_user_id: "U123" })
+    const sevenDaysAgo = `${addDays(todayJst(), -7)}T00:00:00+09:00`
+    const twentyOneDaysAgo = `${addDays(todayJst(), -21)}T00:00:00+09:00`
+    await owner.db.insert(portfolioHistory).values([
+      {
+        user_id: user.user_id,
+        account_id: null,
+        date: sevenDaysAgo,
+        total_cost: 0,
+        total_market_value: 0,
+        total_unrealized_pl: 0,
+        total_unrealized_pl_percentage: 0,
+        total_realized_pl: 0,
+        total_dividend: 0,
+        total_pl: 1000,
+        total_pl_percentage: 0,
+      },
+      {
+        user_id: user.user_id,
+        account_id: accountId,
+        date: sevenDaysAgo,
+        total_cost: 0,
+        total_market_value: 0,
+        total_unrealized_pl: 0,
+        total_unrealized_pl_percentage: 0,
+        total_realized_pl: 0,
+        total_dividend: 0,
+        total_pl: 500,
+        total_pl_percentage: 0,
+      },
+      // 長男は合算の基準日時と異なるため前週比は "-" にする
+      {
+        user_id: user.user_id,
+        account_id: child.account_id,
+        date: twentyOneDaysAgo,
+        total_cost: 0,
+        total_market_value: 0,
+        total_unrealized_pl: 0,
+        total_unrealized_pl_percentage: 0,
+        total_realized_pl: 0,
+        total_dividend: 0,
+        total_pl: 100,
+        total_pl_percentage: 0,
+      },
+    ])
+    await updatePrices()
+
+    const res = await call("POST", "/api/v1/portfolio/update-and-notify")
+
+    expect(res.status).toBe(200)
+    const [, post] = external.calls.slack
+    const blocks = JSON.stringify(post.body.blocks)
+    expect(blocks).toContain("口座別内訳")
+    expect(blocks).toContain("自分")
+    expect(blocks).toContain("長男")
+    expect(blocks).toContain("+9,500円")
+    expect(blocks).not.toContain("+14,360円")
+  })
+
   it("損益を作り直して履歴を保存し、前週比と変動理由を載せたレポートをSlackのDMへ送ること", async () => {
     const { user } = await setupPortfolio()
     await call("PUT", "/api/v1/users/me/slack-user-id", { slack_user_id: "U123" })
@@ -240,7 +337,7 @@ describe("POST /api/v1/portfolio/update-and-notify", () => {
     await owner.db.insert(portfolioHistory).values({
       user_id: user.user_id,
       account_id: null,
-      date: "2020-01-01T00:00:00+09:00",
+      date: `${addDays(todayJst(), -7)}T00:00:00+09:00`,
       total_cost: 0,
       total_market_value: 0,
       total_unrealized_pl: 0,

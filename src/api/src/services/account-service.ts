@@ -1,17 +1,17 @@
-/** 証券口座（名義）の取得と、口座ごとのNISA年間投資枠の集計 */
+/** 証券口座（名義）の取得と、口座ごとのNISA年間投資枠・生涯非課税保有限度額の集計 */
 import { and, asc, eq, inArray, sql } from "drizzle-orm"
 import type { Executor } from "../db/index.ts"
 import { accounts, transactions } from "../db/schema.ts"
 import { logger } from "../logger.ts"
 import { AccountNotFoundError } from "./errors.ts"
+import {
+  computeNisaSummaries,
+  NEW_NISA_TYPES,
+  type NisaSummaryRow,
+  type NisaTransactionLike,
+} from "./nisa-calculator.ts"
 
 type Account = typeof accounts.$inferSelect
-
-// [成長投資枠の上限, つみたて投資枠の上限]
-const NISA_ANNUAL_LIMITS = {
-  adult: [2_400_000, 1_200_000],
-  minor: [0, 600_000],
-} as const
 
 /** 利用者の口座一覧（作成順） */
 export function listAccounts(tx: Executor, userId: number): Promise<Account[]> {
@@ -32,44 +32,35 @@ export async function ensureAccountExists(tx: Executor, userId: number, accountI
 }
 
 /**
- * 口座ごとの年間NISA投資枠の利用状況
+ * 口座ごとの年間NISA投資枠・生涯非課税保有限度額の利用状況
  * - 受渡日の年で集計する。受渡日が無い過去の取引は、JSTの約定日で代える
  */
-export async function getNisaSummary(tx: Executor, userId: number, year: number) {
+export async function getNisaSummary(tx: Executor, userId: number, year: number): Promise<NisaSummaryRow[]> {
   const accountList = await listAccounts(tx, userId)
   const effectiveDate = sql`COALESCE(${transactions.settlement_date}, (${transactions.transaction_date} AT TIME ZONE 'Asia/Tokyo')::date)`
   const rows = await tx
     .select({
+      transaction_id: transactions.transaction_id,
       account_id: transactions.account_id,
+      symbol: transactions.symbol,
+      transaction_type: transactions.transaction_type,
       account_type: transactions.account_type,
-      total: sql<number>`SUM(${transactions.price} * ${transactions.quantity})`,
+      quantity: transactions.quantity,
+      price: transactions.price,
+      adjusted_quantity: transactions.adjusted_quantity,
+      adjusted_price: transactions.adjusted_price,
+      transaction_date: transactions.transaction_date,
+      effective_date: sql<string>`${effectiveDate}::text`,
     })
     .from(transactions)
     .where(
       and(
         eq(transactions.user_id, userId),
-        eq(transactions.transaction_type, "buy"),
-        inArray(transactions.account_type, ["NISA(成長投資枠)", "NISA(つみたて投資枠)"]),
-        sql`EXTRACT(YEAR FROM ${effectiveDate}) = ${year}`
+        inArray(transactions.account_type, [...NEW_NISA_TYPES]),
+        sql`EXTRACT(YEAR FROM ${effectiveDate}) <= ${year}`
       )
     )
-    .groupBy(transactions.account_id, transactions.account_type)
-
-  const used = (accountId: number, accountType: string) =>
-    rows.find((r) => r.account_id === accountId && r.account_type === accountType)?.total ?? 0
 
   logger.info("口座別NISA枠を集計しました", { action: "aggregate", user_id: userId, year })
-  return accountList.map((account) => {
-    const [growthLimit, accumulationLimit] = NISA_ANNUAL_LIMITS[account.nisa_type]
-    return {
-      account_id: account.account_id,
-      account_name: account.name,
-      nisa_type: account.nisa_type,
-      year,
-      growth_used: used(account.account_id, "NISA(成長投資枠)"),
-      accumulation_used: used(account.account_id, "NISA(つみたて投資枠)"),
-      growth_limit: growthLimit,
-      accumulation_limit: accumulationLimit,
-    }
-  })
+  return computeNisaSummaries(accountList, rows as NisaTransactionLike[], year)
 }

@@ -15,7 +15,7 @@ import {
   parseCsvWithRates,
   previewCsvImport,
 } from "../services/transaction-service.ts"
-import { intText, jstDateTime, numeric, validate } from "../validation.ts"
+import { accountIdQuery, intText, jstDateTime, numeric, validate } from "../validation.ts"
 
 const MAX_CSV_BYTES = 1024 * 1024
 
@@ -73,9 +73,10 @@ export const transactionsRoute = new Hono<AppEnv>({ strict: false })
     const { account_id } = c.req.valid("query")
     return c.json(await withUserTransaction(user_id, (tx) => getMonthlySummary(tx, user_id, account_id)))
   })
-  .get("/yearly-summary", async (c) => {
+  .get("/yearly-summary", validate("query", accountIdQuery), async (c) => {
     const { user_id } = c.get("user")
-    return c.json(await withUserTransaction(user_id, (tx) => getYearlySummary(tx, user_id)))
+    const { account_id } = c.req.valid("query")
+    return c.json(await withUserTransaction(user_id, (tx) => getYearlySummary(tx, user_id, account_id)))
   })
   // CSVをアップロードし、指定口座の既存取引との差分を返す（登録はしない）
   .post("/import/preview", validate("form", importPreview), async (c) => {

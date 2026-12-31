@@ -7,14 +7,16 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { User } from "../auth/user-context.ts"
 import { db, type Tx, withUserTransaction } from "../db/index.ts"
-import { accountType } from "../db/schema.ts"
+import { accountType, nisaType } from "../db/schema.ts"
 import { errorMessage, logger } from "../logger.ts"
+import { listAccounts } from "../services/account-service.ts"
 import { listDividends } from "../services/dividend-service.ts"
-import { InvalidRequestError } from "../services/errors.ts"
+import { AccountNotFoundError, InvalidRequestError } from "../services/errors.ts"
 import { listHoldings } from "../services/holding-service.ts"
 import { getPriceHistory, PRICE_INTERVALS } from "../services/price-history-service.ts"
 import { listTransactions } from "../services/transaction-service.ts"
 import { compareText } from "../utils/text.ts"
+import { positiveIntId } from "../validation.ts"
 
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false }
 const SORT_FIELDS = [
@@ -30,11 +32,21 @@ class ToolError extends Error {}
 
 const amount = z.number().nullable()
 const symbolInput = z.string().min(1).describe("銘柄コードまたはティッカーシンボル")
+const accountIdInput = positiveIntId
+  .nullable()
+  .default(null)
+  .describe("絞り込む証券口座ID（list_accountsで取得）。未指定またはnullで全口座を対象")
 const historyInput = {
   limit: z.number().int().min(1).max(100).default(20).describe("取得件数"),
   symbol: z.string().nullable().default(null).describe("絞り込む銘柄コードまたはティッカーシンボル"),
+  account_id: accountIdInput,
 }
 
+const accountItem = z.object({
+  account_id: z.number(),
+  name: z.string(),
+  nisa_type: z.enum(nisaType.enumValues),
+})
 const holdingListItem = z.object({
   symbol: z.string(),
   stock_name: z.string(),
@@ -69,6 +81,8 @@ const holdingDetail = holdingListItem.extend({
   last_updated: z.string(),
 })
 const transactionItem = z.object({
+  account_id: z.number(),
+  account_name: z.string(),
   symbol: z.string(),
   stock_name: z.string().nullable(),
   transaction_type: z.string(),
@@ -82,8 +96,11 @@ const transactionItem = z.object({
   tax: z.number(),
   realized_pl: amount,
   transaction_date: z.string(),
+  settlement_date: z.string().nullable(),
 })
 const dividendItem = z.object({
+  account_id: z.number(),
+  account_name: z.string(),
   symbol: z.string(),
   stock_name: z.string().nullable(),
   payment_date: z.string(),
@@ -102,7 +119,11 @@ const pricePoint = z.object({
   volume: z.number(),
 })
 
-const listHoldingsOutput = z.object({ holdings: z.array(holdingListItem) })
+const listAccountsOutput = z.object({ accounts: z.array(accountItem) })
+const listHoldingsOutput = z.object({
+  account_id: z.number().nullable(),
+  holdings: z.array(holdingListItem),
+})
 const listTransactionsOutput = z.object({ transactions: z.array(transactionItem) })
 const listDividendsOutput = z.object({ dividends: z.array(dividendItem) })
 const priceHistoryOutput = z.object({ symbol: z.string(), interval: z.string(), data: z.array(pricePoint) })
@@ -139,10 +160,15 @@ async function respond<Schema extends z.ZodType>(tool: string, schema: Schema, r
       structuredContent,
     }
   } catch (error) {
-    const known = error instanceof ToolError || error instanceof InvalidRequestError
+    const isNotFound = error instanceof AccountNotFoundError
+    const known = error instanceof ToolError || error instanceof InvalidRequestError || isNotFound
     if (!known)
       logger.error("MCPツールが失敗しました", { action: "mcp_tool", tool, error: errorMessage(error) })
-    const text = known ? error.message : "ツールの実行に失敗しました"
+    const text = isNotFound
+      ? "指定された口座が見つかりません"
+      : known
+        ? error.message
+        : "ツールの実行に失敗しました"
     return { content: [{ type: "text" as const, text }], isError: true }
   }
 }
@@ -152,20 +178,38 @@ export function registerTools(server: McpServer, user: User) {
   const inUserTransaction = <T>(fn: (tx: Tx) => Promise<T>) => withUserTransaction(user.user_id, fn)
 
   server.registerTool(
+    "list_accounts",
+    {
+      description: "利用者が管理している証券口座の一覧を取得する。",
+      inputSchema: {},
+      outputSchema: listAccountsOutput,
+      annotations: READ_ONLY,
+    },
+    () =>
+      respond("list_accounts", listAccountsOutput, async () => {
+        const accounts = await inUserTransaction((tx) => listAccounts(tx, user.user_id))
+        return { accounts }
+      })
+  )
+
+  server.registerTool(
     "list_holdings",
     {
       description: "現在保有中の全銘柄を、評価額または損益で並べて取得する。",
       inputSchema: {
         sort_by: z.enum(SORT_FIELDS).default("market_value").describe("一覧を並べる評価額または損益指標"),
         order: z.enum(["asc", "desc"]).default("desc").describe("並び順。ascは昇順、descは降順"),
+        account_id: accountIdInput,
       },
       outputSchema: listHoldingsOutput,
       annotations: READ_ONLY,
     },
-    ({ sort_by, order }) =>
+    ({ sort_by, order, account_id }) =>
       respond("list_holdings", listHoldingsOutput, async () => {
-        const holdings = await inUserTransaction((tx) => listHoldings(tx, user.user_id, { activeOnly: true }))
-        return { holdings: sortHoldings(holdings, sort_by, order) }
+        const holdings = await inUserTransaction((tx) =>
+          listHoldings(tx, user.user_id, { accountId: account_id ?? undefined, activeOnly: true })
+        )
+        return { account_id: account_id ?? null, holdings: sortHoldings(holdings, sort_by, order) }
       })
   )
 
@@ -173,15 +217,19 @@ export function registerTools(server: McpServer, user: User) {
     "get_holding",
     {
       description: "現在保有中の指定した1銘柄について、評価額、損益、口座内訳などの詳細を取得する。",
-      inputSchema: { symbol: symbolInput },
+      inputSchema: { symbol: symbolInput, account_id: accountIdInput },
       outputSchema: holdingDetail,
       annotations: READ_ONLY,
     },
-    ({ symbol }) =>
+    ({ symbol, account_id }) =>
       respond("get_holding", holdingDetail, async () => {
         const normalized = normalizeSymbol(symbol)
         const [holding] = await inUserTransaction((tx) =>
-          listHoldings(tx, user.user_id, { symbol: normalized, activeOnly: true })
+          listHoldings(tx, user.user_id, {
+            symbol: normalized,
+            accountId: account_id ?? undefined,
+            activeOnly: true,
+          })
         )
         if (!holding) throw new ToolError(`現在保有している銘柄が見つかりません: ${normalized}`)
         return holding
@@ -196,11 +244,11 @@ export function registerTools(server: McpServer, user: User) {
       outputSchema: listTransactionsOutput,
       annotations: READ_ONLY,
     },
-    ({ limit, symbol }) =>
+    ({ limit, symbol, account_id }) =>
       respond("list_transactions", listTransactionsOutput, async () => {
         const filter = symbol === null ? undefined : normalizeSymbol(symbol)
         const transactions = await inUserTransaction((tx) =>
-          listTransactions(tx, user.user_id, { symbol: filter, limit })
+          listTransactions(tx, user.user_id, { symbol: filter, accountId: account_id ?? undefined, limit })
         )
         return { transactions }
       })
@@ -214,11 +262,11 @@ export function registerTools(server: McpServer, user: User) {
       outputSchema: listDividendsOutput,
       annotations: READ_ONLY,
     },
-    ({ limit, symbol }) =>
+    ({ limit, symbol, account_id }) =>
       respond("list_dividends", listDividendsOutput, async () => {
         const filter = symbol === null ? undefined : normalizeSymbol(symbol)
         const dividends = await inUserTransaction((tx) =>
-          listDividends(tx, user.user_id, { symbol: filter, limit })
+          listDividends(tx, user.user_id, { symbol: filter, accountId: account_id ?? undefined, limit })
         )
         return {
           dividends: dividends.map((d) => ({

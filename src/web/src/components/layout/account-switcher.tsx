@@ -17,7 +17,7 @@ export function AccountSwitcher() {
     <div
       role="group"
       aria-label="表示口座の切り替え"
-      className="flex flex-wrap items-center gap-1 rounded-md border bg-muted/40 p-1"
+      className="flex w-fit max-w-full flex-wrap items-center gap-1 rounded-md border bg-muted/40 p-1"
     >
       <Button
         type="button"
